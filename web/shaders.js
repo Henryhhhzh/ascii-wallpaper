@@ -8,7 +8,8 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
 // from a long ramp, and keep the colour for it. Reading one point (not an average) is what
 // lets the fine stripes break up into contrasty, noisy characters. The scene is the real
 // cover around the ball, blended out into the original video's field everywhere else.
-const CELL_SHADER = `#version 300 es
+// SCENE_SHADER is everything but its main(), which the currents' shaders share.
+const SCENE_SHADER = `#version 300 es
 precision highp float;
 
 uniform sampler2D uCover;
@@ -374,7 +375,9 @@ float shimmer(vec2 uv) {
   float strength = (0.22 + 0.25 * wake) * (1.0 + 0.6 * uEnergy);
   return 1.0 + strength * sin(TAU * ((frame.x - SPEED * uTime) / SHIMMER_WAVELENGTH + timing));
 }
+`;
 
+const CELL_SHADER = SCENE_SHADER + `
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);

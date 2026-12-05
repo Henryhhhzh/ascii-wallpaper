@@ -54,7 +54,6 @@ const bool TRACED = ${HAS_TRACED_SWIRLS};
 const vec2 TRACED_VANISHING_POINT = ${HAS_TRACED_SWIRLS ? glslVec2(TRACED_SWIRLS.vanishingPoint) : "vec2(0.0)"};
 const float TRACED_DENSITY = ${HAS_TRACED_SWIRLS ? glslFloat(TRACED_SWIRLS.density) : "1.0"};
 const vec4 STEADY_AREA = ${HAS_TRACED_SWIRLS ? `vec4(${TRACED_SWIRLS.steady.area.map(glslFloat).join(", ")})` : "vec4(0.0, 0.0, 1.0, 1.0)"};
-const float FLOW_SPEED = ${glslFloat(SCENE.flow.speed)};
 const float FINE_SOFTNESS = ${glslFloat(marbling.fineSoftness)};
 const float SKY_GRAIN = ${glslFloat(SCENE.skyGrain)};
 const float TOP_FADE = ${glslFloat(SCENE.topFade)};
@@ -119,46 +118,19 @@ float wakeAt(vec2 uv) {
   return inside * smooth01(length(frame) / (2.0 * R_UV)) * (0.6 + 0.4 * smooth01(frame.x / (6.0 * R_UV)));
 }
 
-// The liquid flows along its stripes, away from the vanishing point, carrying its ripples
-// downstream past the ball, as if the ball were rolling up the stripes. Each point reads its
-// ripples from upstream, in two overlapping cycles: each carries them a little way and fades
-// out while the other takes over, so the flow never runs out (a "flow map"). Each cycle
-// carries them about FLOW_HANDOVER (in squares) and fits a whole number of times into the
-// loop. Patches of the liquid are at different points in their cycles, so the hand-overs
-// aren't all seen at once. The flow slows to a stop against the ball.
-const float FLOW_HANDOVER = 0.06;
-const float FLOW_CYCLE = LOOP / max(1.0, floor(LOOP * FLOW_SPEED / FLOW_HANDOVER + 0.5));
-
-void flowCycle(vec2 uv, out vec2 upstreamA, out vec2 upstreamB, out float toB) {
-  vec2 downstream = normalize(uv - VANISHING_POINT);
-  float slowing = smooth01((length(pathFrame(uv)) - R_UV) / (1.5 * R_UV));
-  vec2 travel = downstream * FLOW_SPEED * FLOW_CYCLE * slowing;
-  float cycle = uTime / FLOW_CYCLE + 0.5 * valueNoise(uv * 2.5);
-  upstreamA = travel * fract(cycle);
-  upstreamB = travel * fract(cycle + 0.5);
-  toB = abs(2.0 * fract(cycle) - 1.0);
-}
-
-// the gentle swell of the calm liquid at this spot of it (it flows), in stripes
+// the gentle swell of the calm liquid, in stripes
 float calmWaves(vec2 uv) {
   return CALM_WAVES * valueNoise(pathFrame(uv) / (MARBLE_SIZE * 3.0) + MARBLE_SEED * 2.0);
 }
 
-// how far (in stripes) the stripes are thrown sideways at this spot of the moving liquid,
-// given how stirred up it is here: folded swirls in the wake and a gentle swell elsewhere
-float marbling(vec2 uv, float wake) {
+// how far (in stripes) the stripes are thrown sideways here: folded swirls in the wake and a
+// gentle swell everywhere else
+float marbleAt(vec2 uv) {
   vec2 q = pathFrame(uv) / (MARBLE_SIZE * vec2(1.0, 1.6)) + MARBLE_SEED;
   vec2 warp = vec2(fbm(q * 0.6), fbm(q * 0.6 + vec2(5.2, 1.3)));
   float swirl = fbm(q + 0.9 * warp);
-  return MARBLE_STRENGTH * wake * swirl + calmWaves(uv) * (1.0 - wake);
-}
-
-float marbleAt(vec2 uv) {
-  vec2 upstreamA, upstreamB;
-  float toB;
-  flowCycle(uv, upstreamA, upstreamB, toB);
   float wake = wakeAt(uv);
-  return mix(marbling(uv - upstreamA, wake), marbling(uv - upstreamB, wake), toB);
+  return MARBLE_STRENGTH * wake * swirl + calmWaves(uv) * (1.0 - wake);
 }
 
 // The stripes part round the ball the way a stream parts round a stone: each point reads
@@ -192,51 +164,59 @@ Stripe stripeAt(float phase, vec2 across) {
                 1.0 + STRIPE_VARIETY * (hash21(vec2(stripe, 7.7)) - 0.5));
 }
 
-// the stripes from the formula, each wavering a little
-Stripe formulaStripe(vec2 uv) {
-  vec2 q = partedAroundBall(uv);
-  float w = (q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y);
-  float phase = w * STRIPE_DENSITY + STRIPE_OFFSET + marbleAt(uv) + STRIPE_WAVER * valueNoise(uv * 110.0);
-  return stripeAt(phase, normalize(vec2(1.0, -w)));
-}
-
 // The stripes traced from the cover (tools/trace-cover.sh), numbered across it: the plain
 // formula's numbers (stripes running to the vanishing point) shifted by two measurements. The
 // steady shift is the large-scale shape (the stripes parting round the ball and bunching up),
-// carried on smoothly over the whole screen. The ripples (with how fine the cover's stripes
-// are there) flow.
+// carried on smoothly over the whole screen; the ripples come with how fine the cover's
+// stripes are there.
 uniform sampler2D uTracedSteady;
 uniform sampler2D uTracedRipples;
 // beyond the square, the cover's ripples (mirrored) fade over this distance into made-up ones
 const float RIPPLE_FADE = 0.15;
 
-// the ripples at this spot of the moving liquid (in the cover's stripes), and how fine the
-// cover's stripes are there
-vec2 tracedRipples(vec2 uv) {
-  vec2 cover = texture(uTracedRipples, uv).rg;
-  float beyond = smooth01(length(uv - clamp(uv, 0.0, 1.0)) / RIPPLE_FADE);
-  float madeUp = calmWaves(uv) + STRIPE_WAVER * valueNoise(uv * 110.0);
-  return vec2(mix(cover.x, madeUp, beyond), cover.y * (1.0 - beyond));
+// Where the liquid's stripes rest, before the currents push them about: which stripe a point
+// is on (its "phase": a stripe's middle is at .5, the gap at .0), and how fine the cover's
+// stripes are there. Traced from the cover if you have, and drawn at the density set in
+// config.js: at half the cover's, every second stripe number is a stripe, so the swirls keep
+// their shape with stripes twice as wide. Otherwise from the formula, each wavering a little.
+vec2 restStripes(vec2 uv) {
+  if (TRACED) {
+    vec2 cover = texture(uTracedRipples, uv).rg;
+    float beyond = smooth01(length(uv - clamp(uv, 0.0, 1.0)) / RIPPLE_FADE);
+    float ripples = mix(cover.x, calmWaves(uv) + STRIPE_WAVER * valueNoise(uv * 110.0), beyond);
+    float steady = texture(uTracedSteady, (uv - STEADY_AREA.xy) / (STEADY_AREA.zw - STEADY_AREA.xy)).r;
+    float w = (uv.x - TRACED_VANISHING_POINT.x) / (uv.y - TRACED_VANISHING_POINT.y);
+    float stripes = w * TRACED_DENSITY + steady + ripples;
+    return vec2(stripes * STRIPE_DENSITY / TRACED_DENSITY + STRIPE_OFFSET, cover.y * (1.0 - beyond));
+  }
+  vec2 q = partedAroundBall(uv);
+  float w = (q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y);
+  return vec2(w * STRIPE_DENSITY + STRIPE_OFFSET + marbleAt(uv) + STRIPE_WAVER * valueNoise(uv * 110.0), 0.0);
 }
 
-// the cover's stripe number here (in its stripes) and how fine its stripes are
-vec2 tracedAt(vec2 uv) {
-  vec2 upstreamA, upstreamB;
-  float toB;
-  flowCycle(uv, upstreamA, upstreamB, toB);
-  vec2 ripples = mix(tracedRipples(uv - upstreamA), tracedRipples(uv - upstreamB), toB);
-  float steady = texture(uTracedSteady, (uv - STEADY_AREA.xy) / (STEADY_AREA.zw - STEADY_AREA.xy)).r;
-  float w = (uv.x - TRACED_VANISHING_POINT.x) / (uv.y - TRACED_VANISHING_POINT.y);
-  return vec2(w * TRACED_DENSITY + steady + ripples.x, ripples.y);
+// How far the currents (currents.js) have pushed the stripes here, in stripes, over the area
+// they cover. While the lock-screen recording loops, it fades from one run of them to another.
+uniform sampler2D uCurrents;
+uniform sampler2D uCurrentsNext;
+uniform float uCurrentsFade;
+uniform vec4 uCurrentsArea;
+
+float pushedAt(vec2 uv) {
+  vec2 at = (uv - uCurrentsArea.xy) / (uCurrentsArea.zw - uCurrentsArea.xy);
+  return mix(texture(uCurrents, at).r, texture(uCurrentsNext, at).r, uCurrentsFade);
 }
 
-// The traced stripes at the density set in config.js: at half the cover's, every second
-// stripe number is a stripe, so the swirls keep their shape with stripes twice as wide.
-Stripe tracedStripe(vec2 uv, out float fineness) {
-  vec2 here = tracedAt(uv);
-  vec2 across = vec2(tracedAt(uv + vec2(1e-3, 0.0)).x, tracedAt(uv + vec2(0.0, 1e-3)).x) - here.x;
+// which stripe the liquid here is on now, and how fine the cover's stripes are there
+vec2 liquidStripes(vec2 uv) {
+  vec2 rest = restStripes(uv);
+  return vec2(rest.x + pushedAt(uv), rest.y);
+}
+
+Stripe liquidStripe(vec2 uv, out float fineness) {
+  vec2 here = liquidStripes(uv);
+  vec2 across = vec2(liquidStripes(uv + vec2(1e-3, 0.0)).x, liquidStripes(uv + vec2(0.0, 1e-3)).x) - here.x;
   fineness = here.y;
-  return stripeAt(here.x * STRIPE_DENSITY / TRACED_DENSITY + STRIPE_OFFSET, normalize(across));
+  return stripeAt(here.x, normalize(across));
 }
 
 // Each stripe is lit like a glossy tube, from the upper left: brighter and shiny on the side
@@ -284,7 +264,7 @@ float lightingAt(vec2 uv) {
 
 vec3 liquidAt(vec2 uv) {
   float fineness = 0.0;
-  vec2 stripe = TRACED ? tubeLight(tracedStripe(uv, fineness)) : tubeLight(formulaStripe(uv));
+  vec2 stripe = tubeLight(liquidStripe(uv, fineness));
   // where the cover's stripes are finer than a character, they're drawn as the soft mid-tone
   // they look like
   stripe = mix(stripe, vec2(STRIPE_THICKNESS, 1.0), FINE_SOFTNESS * fineness);

@@ -129,6 +129,8 @@ function loadMeasurements(data, width, height, channels) {
 
 const cellPass = createProgram(CELL_SHADER);
 const drawPass = createProgram(DRAW_SHADER);
+// the currents draw into float textures; without them the liquid rests as the cover
+const currentsPasses = IS_CODED && gl.getExtension("EXT_color_buffer_float") ? compileCurrentsPasses() : null;
 
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -188,10 +190,68 @@ drawLabels();
 window.addEventListener("resize", () => {
   surface = buildSurface();
   drawLabels();
+  currents = IS_LOCKSCREEN ? null : startCurrents(performance.now() / 1000);
+  recording = null;
 });
 
 let audio = createAudioState();
 let lastTime = performance.now() / 1000;
+
+// the part of the scene the screen shows, as [left, top, right, bottom] in cover squares
+function screenArea() {
+  const [x, y] = surface.coverOrigin;
+  const size = surface.coverSize;
+  return [-x / size, -y / size, (surface.width - x) / size, (surface.height - y) / size];
+}
+
+function music() {
+  return { kick: kickFrom(audio), energy: audio.energy };
+}
+
+// the currents start a few seconds early, so the liquid is already moving
+function startCurrents(time) {
+  if (!currentsPasses) return null;
+  const started = startCurrentsAt(screenArea(), time - CURRENTS_WARM_UP);
+  runCurrentsTo(started, time, music());
+  return started;
+}
+
+// what the cell pass shows of the currents: one run, or a fade from it to another
+function currentsView(shown, next = null, fade = 0) {
+  return {
+    area: shown ? shown.area : [0, 0, 1, 1],
+    pushed: shown ? shown.pushed.read.texture : null,
+    next: next ? next.pushed.read.texture : null,
+    fade,
+  };
+}
+
+let currents = IS_LOCKSCREEN ? null : startCurrents(lastTime);
+
+// The recording has to loop, but the currents never repeat. So over its last LOOP_FADE
+// seconds it fades into a second run of them, which started LOOP_FADE seconds before the
+// recording does, from the state the first run was in then: by the end it's exactly where the
+// recording began. Both run in the same fixed steps, so they match exactly.
+const LOOP_FADE = 3;
+// one frame of the recording (tools/record-lockscreen.swift records at 240 fps)
+const RECORDING_STEP = LOCKSCREEN_SPEED / 240;
+let recording = null;
+
+function recordingView(time) {
+  if (!currentsPasses) return currentsView(null);
+  if (!recording || time < recording.time) {
+    const first = startCurrentsAt(screenArea(), -CURRENTS_WARM_UP - LOOP_FADE);
+    runCurrentsTo(first, -LOOP_FADE, music(), RECORDING_STEP);
+    recording = { first, second: copyCurrents(first), time };
+  }
+  recording.time = time;
+  runCurrentsTo(recording.first, time, music(), RECORDING_STEP);
+  const fadeStart = LOOP_SECONDS - LOOP_FADE;
+  if (time < fadeStart) return currentsView(recording.first);
+  runCurrentsTo(recording.second, time - LOOP_SECONDS, music(), RECORDING_STEP);
+  const fade = Math.min((time - fadeStart) / LOOP_FADE, 1);
+  return currentsView(recording.first, recording.second, fade * fade * (3 - 2 * fade));
+}
 
 function rippleUniform(ripples, now) {
   const data = new Float32Array(8);
@@ -208,7 +268,7 @@ function bindTexture(unit, texture, location) {
   gl.uniform1i(location, unit);
 }
 
-function drawCells(now) {
+function drawCells(now, shownCurrents) {
   const { program, uniforms } = cellPass;
   gl.useProgram(program);
   gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
@@ -216,6 +276,10 @@ function drawCells(now) {
   bindTexture(0, cover, uniforms.uCover);
   bindTexture(2, steady, uniforms.uTracedSteady);
   bindTexture(3, ripples, uniforms.uTracedRipples);
+  bindTexture(4, shownCurrents.pushed, uniforms.uCurrents);
+  bindTexture(5, shownCurrents.next, uniforms.uCurrentsNext);
+  gl.uniform1f(uniforms.uCurrentsFade, shownCurrents.fade);
+  gl.uniform4fv(uniforms.uCurrentsArea, shownCurrents.area);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
   gl.uniform2f(uniforms.uScreen, surface.width, surface.height);
   gl.uniform2f(uniforms.uCoverOrigin, surface.coverOrigin[0], surface.coverOrigin[1]);
@@ -273,7 +337,12 @@ function frame() {
   lastTime = now;
 
   audio = updateAudio(audio, now, dt);
-  drawCells(now);
+  if (currents) {
+    // after a pause the liquid carries on from where it was, rather than catching up
+    currents.time = Math.max(currents.time, now - dt);
+    runCurrentsTo(currents, now, music());
+  }
+  drawCells(now, currentsView(currents));
   drawScreen();
 }
 
@@ -281,7 +350,8 @@ if (IS_LOCKSCREEN) {
   // the recorder asks for each frame by its time in the video
   window.lockscreenLoopSeconds = LOOP_SECONDS / LOCKSCREEN_SPEED;
   window.renderAt = (videoSeconds) => {
-    drawCells(videoSeconds * LOCKSCREEN_SPEED);
+    const time = videoSeconds * LOCKSCREEN_SPEED;
+    drawCells(time, recordingView(time));
     drawScreen();
   };
 } else {

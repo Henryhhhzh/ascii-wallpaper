@@ -126,11 +126,18 @@ const SCENE = {
     ],
   },
 
-  // The liquid flows along its stripes, away from the vanishing point, carrying its ripples
-  // past the ball, as if the ball were rolling up the stripes
-  flow: {
-    // how fast, in squares per second (0 = still)
-    speed: 0.015,
+  // The currents: the liquid is simulated. It streams along its stripes past the ball as if
+  // the ball were rolling up them, and it's stirred into eddies, which push the stripes about
+  // and get carried off downstream. It keeps settling back to the cover's picture
+  currents: {
+    // how fast the liquid streams, in squares per second
+    speed: 0.06,
+    // how hard it's stirred everywhere, and extra in the ball's wake (0 = still). Each beat
+    // stirs it harder
+    stirring: 0.015,
+    wakeStirring: 0.02,
+    // how quickly the pushed stripes settle back to the cover's picture (per second)
+    settling: 0.2,
   },
 
   // the stirred-up liquid behind the ball

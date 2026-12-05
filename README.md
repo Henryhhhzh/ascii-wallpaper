@@ -26,7 +26,9 @@ The app is two halves:
    - **Cell pass:** one pixel per character cell. For each cell it works out what colour the scene is there, from the animated cover and the procedural liquid around it. It then picks a character from a ramp of 70, sorted from sparse to dense (`" .'^",:;Il!i><~+_-?…#MW&8%B@$"`), based on how bright that spot is.
    - **Draw pass:** one pixel per screen pixel. It stamps the chosen character from a pre-drawn font atlas, in the cell's colour, and adds a soft glow (bloom) from blurred copies of the cell pass.
 
-All the motion is maths in `web/shaders.js` and `web/coded-cover.js`. The liquid is a set of curved lines converging on a vanishing point. It flows along them, away from the vanishing point, carrying the cover's ripples downstream past the ball as if the ball were rolling up the stripes, while the stripes' large-scale bend round the ball stays put, like a stream round a stone. On each beat the ball shoves the lines aside and a shockwave runs out from it; the liquid laps round the ball, and shimmer flows along the lines. (The photo version is bent about instead: its lines wiggle in the ball's wake and a slow swell runs across everything.) Every rhythm is chosen so the whole animation repeats exactly every 15.36 seconds, which is what lets the lock-screen video loop without a jump.
+The liquid is a set of curved lines converging on a vanishing point, and its motion is a real fluid simulation run on the GPU (`web/currents.js`, the "stable fluids" method games use for smoke and water). A current streams along the lines past the ball, as if the ball were rolling up them. The liquid is stirred, gently everywhere and harder in the ball's wake and on each beat, and its eddies push the lines sideways. The current carries those pushes on down the lines, and they slowly settle back, so the picture keeps returning to its resting shape. On each beat the ball also shoves the lines aside and a shockwave runs out from it; the liquid laps round the ball, and shimmer flows along the lines. (The photo version is bent about instead: its lines wiggle in the ball's wake and a slow swell runs across everything.)
+
+The liquid never repeats, so the lock-screen video can't simply loop. Over its last 3 seconds it fades into a second run of the simulation, which started 3 seconds before the video does from the same state, so the end lands exactly on the start. Computers whose graphics can't run the simulation show the liquid at rest.
 
 `web/audio.js` turns the raw loudness into "kicks" (sudden jumps that decay quickly) and an overall energy level. It adjusts to quiet and loud songs automatically.
 
@@ -48,7 +50,7 @@ Everything about the coded cover is in `web/config.js`. That covers:
 - the stripes' angle, density, colours and shine. The cover has 98.4 stripes; the default 65.6 draws fewer, wider ones, which read more clearly in characters;
 - the ball's size, position and shine;
 - the red line, the pink pool's outline, and the tail's path, widths and colours;
-- the marbling, and how fast the liquid flows;
+- the marbling, and the currents: how fast the liquid streams, how hard it's stirred, and how quickly it settles back;
 - how much the scene dims away from the square.
 
 Save the file and the wallpaper reloads within a second. The shapes, lighting and the ball's shading were measured from the cover, so the defaults recreate it.
@@ -109,6 +111,7 @@ The recorder handles all of this. Credit to [ToyChak/custom-aerial](https://gith
 | `web/coded-cover.js` | draws the cover in code (GLSL) from those settings |
 | `tools/trace-cover.sh` | traces the cover's swirls into `web/traced-swirls.js` (optional) |
 | `web/shaders.js` | the motion, lighting and ASCII conversion (GLSL) |
+| `web/currents.js` | the fluid simulation that moves the liquid |
 | `web/renderer.js` | WebGL setup, the frame loop, titles, lock-screen mode |
 | `web/audio.js` | turns loudness into kicks, pulses and shockwaves |
 | `tools/record-lockscreen.swift` | records the looping lock-screen video |
