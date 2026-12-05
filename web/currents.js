@@ -21,11 +21,11 @@ const CURRENTS_CONFINEMENT = 1.0;
 // how far apart the stirring's pushes are, in squares, and how fast they change
 const STIRRING_SIZE = 0.3;
 const STIRRING_CHANGE = 0.4;
-// Beside the wake the liquid is stirred more gently, as a wake widens and the ball's wash runs
-// off to the sides: this much of the wake's stirring at its edge, dying away over this many
-// degrees further round towards the front of the ball
-const SIDE_STIRRING = 0.35;
-const SIDE_SPREAD = 50;
+// Beyond the wake's left edge (towards the bottom left of the screen) the ball's wash still
+// stirs the liquid, more gently: this much of the wake's stirring at its edge, dying away over
+// this many degrees further round towards the front of the ball
+const SIDE_STIRRING = 0.6;
+const SIDE_SPREAD = 60;
 // seconds of currents run before the first frame, so the liquid starts already moving
 const CURRENTS_WARM_UP = 6;
 
@@ -49,12 +49,12 @@ const float STIRRING_CHANGE = ${glslFloat(STIRRING_CHANGE)};
 const float SIDE_STIRRING = ${glslFloat(SIDE_STIRRING)};
 const float SIDE_SPREAD = ${glslFloat(SIDE_SPREAD)};
 
-// how hard the ball stirs the liquid here: its wake, and more gently beside it
+// how hard the ball stirs the liquid here: its wake, and more gently off to its left
 float stirredAt(vec2 uv) {
   vec2 frame = pathFrame(uv + pathAhead() * R_UV);
-  float opening = frame.y > 0.0 ? WAKE_OPENING_RIGHT : WAKE_OPENING_LEFT;
-  float beside = smooth01((opening + SIDE_SPREAD - abs(degrees(atan(frame.y, frame.x)))) / SIDE_SPREAD);
-  return max(wakeAt(uv), SIDE_STIRRING * beside * smooth01(length(frame) / (2.0 * R_UV)));
+  float leftward = smooth01((WAKE_OPENING_LEFT + SIDE_SPREAD - abs(degrees(atan(frame.y, frame.x)))) / SIDE_SPREAD);
+  float beside = frame.y < 0.0 ? SIDE_STIRRING * leftward : 0.0;
+  return max(wakeAt(uv), beside * smooth01(length(frame) / (2.0 * R_UV)));
 }
 
 // this grid cell's place in its textures, and in the scene (fractions of the cover square)
