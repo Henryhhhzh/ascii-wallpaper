@@ -46,8 +46,6 @@ const float ART_PER_UV = R / R_UV;
 const vec3 PURPLE = vec3(0.36, 0.25, 0.80);
 const vec3 LILAC = vec3(0.80, 0.72, 1.00);
 const vec3 RED = vec3(0.90, 0.16, 0.13);
-const vec3 ORANGE = vec3(1.00, 0.55, 0.12);
-const vec3 YELLOW = vec3(1.00, 0.86, 0.32);
 // the cover's colours are darker than the field's, so they're lifted to match
 const float COVER_GAIN = 1.7;
 
@@ -208,15 +206,8 @@ vec3 fieldAt(float X, float Y) {
   float mine = smooth01((0.40 - abs(w - wb) * K) / 0.08) * (along < 0.0 ? 1.0 : 0.0);
   col = col * (1.0 - mine) + RED * (mine * dome * uPulse * 1.3);
 
-  float flow = along - SPEED * uTime;
-  float snake = 26.0 * sin(TAU * flow / 510.0) * smooth01(along / 150.0);
-  float chan = 0.55 + 0.35 * smooth01(along / 500.0);
-  float torn = smooth01(along / 30.0) * smooth01((chan - abs((w - wb) * K - snake * K / (Y - VY))) / 0.15) * dome;
-  vec3 hot = RED + (ORANGE - RED) * smooth01((along - 60.0) / 200.0);
-  hot += (YELLOW - hot) * smooth01((along - 300.0) / 300.0);
-  col = col * (1.0 - torn) + hot * (torn * (1.2 + 0.3 * (uPulse - 0.75)));
   col *= 0.95 + 0.65 * uEnergy;
-  col += vec3(1.0, 0.7, 0.95) * min(shockwave(X, Y), 1.2) * max(line, torn) * dome * 0.9;
+  col += vec3(1.0, 0.7, 0.95) * min(shockwave(X, Y), 1.2) * line * dome * 0.9;
   return col;
 }
 
@@ -242,27 +233,55 @@ const float RED_LINE_SLOPE = 0.825;
 const float RED_LINE_HALF_WIDTH = 0.007;
 const vec3 RED_LINE_COLOUR = vec3(0.90, 0.24, 0.25);
 
-float redLineAbove(vec2 uv) {
-  if (uv.y > 0.035) return 0.0;
-  float d = abs(uv.x - RED_LINE_START.x - RED_LINE_SLOPE * uv.y) / length(vec2(1.0, RED_LINE_SLOPE));
+float redLineAbove(vec2 rest) {
+  if (rest.y > 0.035) return 0.0;
+  float d = abs(rest.x - RED_LINE_START.x - RED_LINE_SLOPE * rest.y) / length(vec2(1.0, RED_LINE_SLOPE));
   return smooth01((RED_LINE_HALF_WIDTH - d) / 0.003);
 }
 
-// The tail carries on past the bottom of the square as more of the cover's own tail: the
-// strip it runs through near the bottom is repeated along the tail's path (one repeat moves
-// the tail from where it is at 80% down the cover to where it leaves at the bottom).
-const vec2 TAIL_REPEAT = vec2(0.115, 0.2);
+// The cover's tail, measured from it: it leaves the bottom of the square at x = 0.822,
+// heading steeply to the right (slope 1.7), yellow with orange edges, about 0.022 wide.
+// Below the square it keeps that heading at first and then eases into the general flow of
+// the liquid (slope 0.8), so it curves on naturally.
+const float TAIL_EXIT_X = 0.822;
+const float TAIL_EXIT_SLOPE = 1.7;
+const float TAIL_FLOW_SLOPE = 0.8;
+const float TAIL_EASE = 0.06;
+const float TAIL_HALF_WIDTH = 0.015;
+const vec3 TAIL_YELLOW = vec3(0.93, 0.70, 0.22);
+const vec3 TAIL_ORANGE = vec3(0.71, 0.53, 0.17);
 
+// how far across the tail this (resting) point is: 0 at its middle, 1 at its edge
+float acrossTailBelow(vec2 rest) {
+  float dy = rest.y - 1.0;
+  float bend = 1.0 - exp(-max(dy, 0.0) / TAIL_EASE);
+  float centre = TAIL_EXIT_X + TAIL_FLOW_SLOPE * dy + (TAIL_EXIT_SLOPE - TAIL_FLOW_SLOPE) * TAIL_EASE * bend;
+  float slope = TAIL_FLOW_SLOPE + (TAIL_EXIT_SLOPE - TAIL_FLOW_SLOPE) * (1.0 - bend);
+  return abs(rest.x - centre) / sqrt(1.0 + slope * slope) / TAIL_HALF_WIDTH;
+}
+
+// Outside the square: the old field in its dark purple, with the tail and the red line
+// carrying on over it. Both are drawn where the liquid's motion has carried them (the same
+// displacement the cover gets), and flash, pump and flare with the music just like the
+// parts inside the cover.
 vec3 background(vec2 uv) {
   vec3 colour = fieldAround(uv);
-  vec2 frame = ballFrame(BALL + (uv - BALL_UV) * ART_PER_UV);
-  float tail = uv.y > 0.97 ? tailBand(frame) : 0.0;
-  if (tail > 0.01) {
-    float repeats = max(1.0, ceil((uv.y - 1.0) / TAIL_REPEAT.y));
-    colour = mix(colour, coverAt(uv - TAIL_REPEAT * repeats), tail);
+  vec2 rest = uv - displacement(uv);
+  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
+  vec2 frame = ballFrame(art);
+  float pump = 0.95 + 0.65 * uEnergy;
+  float flare = min(shockwave(art.x, art.y), 1.2) * 0.9;
+
+  if (rest.y > 0.97) {
+    float across = acrossTailBelow(rest);
+    vec3 molten = mix(TAIL_YELLOW, TAIL_ORANGE, smooth01((across - 0.45) / 0.4)) * COVER_GAIN;
+    molten *= (uPulse / 0.75) * pump * (1.0 + 0.5 * sin(TAU * (frame.x - SPEED * uTime) / 120.0));
+    colour *= 0.55 + 0.45 * smooth01((across - 1.0) / 0.6);
+    colour = mix(colour, molten + vec3(1.0, 0.7, 0.95) * flare, smooth01((1.0 - across) / 0.2));
   }
-  float red = redLineAbove(uv);
-  vec3 redInk = RED_LINE_COLOUR * COVER_GAIN * (uPulse / 0.75) * (0.95 + 0.65 * uEnergy);
+
+  float red = redLineAbove(rest);
+  vec3 redInk = RED_LINE_COLOUR * COVER_GAIN * (uPulse / 0.75) * pump + vec3(1.0, 0.7, 0.95) * flare;
   return mix(colour, redInk, red);
 }
 
