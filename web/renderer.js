@@ -1,11 +1,11 @@
-// The original frame is 1080 art-pixels tall, showing rows 120..1200, centred on X = 540.
-// To fill a wide screen we keep that vertical framing and just let the field extend sideways.
-const ART_VIEW_TOP = 120;
+// The cover is a 1080x1080 square. To fill a wide screen we keep its vertical framing
+// and let the field extend sideways.
+const ART_VIEW_TOP = 0;
 const ART_VIEW_HEIGHT = 1080;
 const ART_CENTRE_X = 540;
 const ART_PX_PER_DOT = 5.8;
 const BLOOM = 0.3;
-const BLOOM_PUMP = 2.5;
+const BLOOM_PUMP = 1.2;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.
 const STROKES = " .-_|/\\<>";
 const RAMP = ".:-=+*#%@";
