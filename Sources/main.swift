@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -15,14 +16,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(buildWallpapers),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
-        meter = AudioMeter { level, bass, treble in
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(visibilityChanged(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+
+        let meter = AudioMeter { level, bass, treble in
             DispatchQueue.main.async { self.levels = (level, bass, treble) }
         }
-        Task {
-            do { try await meter?.start() } catch { NSLog("Could not start audio capture: \(error)") }
-        }
+        do { try meter.prepare() } catch { NSLog("Could not set up audio capture: \(error)") }
+        self.meter = meter
 
         Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in self.pushLevels() }
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in self.checkPowerAndSound() }
+    }
+
+    // a wallpaper completely hidden behind windows stops drawing
+    @objc private func visibilityChanged(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, let index = windows.firstIndex(of: window) else { return }
+        let isHidden = !window.occlusionState.contains(.visible)
+        webViews[index].evaluateJavaScript("window.setPaused && setPaused(\(isHidden))")
+    }
+
+    private func checkPowerAndSound() {
+        meter?.setListening(AudioMeter.isSomethingPlaying())
+        let sources = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+        let onBattery = IOPSGetProvidingPowerSourceType(sources).takeUnretainedValue() as String == kIOPMBatteryPowerKey
+        webViews.forEach { $0.evaluateJavaScript("window.setOnBattery && setOnBattery(\(onBattery))") }
     }
 
     private func setUpMenuBarItem() {
@@ -62,6 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func pushLevels() {
+        // nothing to send while nothing is playing, beyond one last silence so it settles
+        if meter?.isListening != true {
+            if levels == (0, 0, 0) { return }
+            levels = (0, 0, 0)
+        }
         let (level, bass, treble) = levels
         let script = "window.setAudio && setAudio(\(level), \(bass), \(treble))"
         webViews.forEach { $0.evaluateJavaScript(script) }

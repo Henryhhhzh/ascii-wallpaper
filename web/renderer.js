@@ -223,7 +223,28 @@ function drawScreen() {
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
+// To save battery the app tells the page when the wallpaper is completely hidden (it stops
+// drawing) and when the Mac is on battery (it draws every other frame, 30 instead of 60 a second).
+let isPaused = false;
+let isOnBattery = false;
+let isSkippedFrame = false;
+
+window.setPaused = (paused) => {
+  if (paused === isPaused) return;
+  isPaused = paused;
+  if (!paused) {
+    lastTime = performance.now() / 1000;
+    requestAnimationFrame(frame);
+  }
+};
+window.setOnBattery = (onBattery) => { isOnBattery = onBattery; };
+
 function frame() {
+  if (isPaused) return;
+  requestAnimationFrame(frame);
+  isSkippedFrame = isOnBattery && !isSkippedFrame;
+  if (isSkippedFrame) return;
+
   const now = performance.now() / 1000;
   const dt = Math.min(now - lastTime, 0.1);
   lastTime = now;
@@ -231,7 +252,6 @@ function frame() {
   audio = updateAudio(audio, now, dt);
   drawCells(now);
   drawScreen();
-  requestAnimationFrame(frame);
 }
 
 if (IS_LOCKSCREEN) {

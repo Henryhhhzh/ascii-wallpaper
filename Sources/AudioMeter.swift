@@ -7,6 +7,9 @@ import Foundation
 // screen recording. Reports overall loudness, bass loudness and treble loudness for each
 // chunk of samples.
 //
+// While it's listening, macOS treats it like an app playing sound and won't let the Mac
+// sleep, so it only listens while something else is actually playing.
+//
 // A tap can't be read directly: it has to be wrapped in a private "aggregate device" (a
 // virtual audio device), and we read from that device like any other input.
 final class AudioMeter {
@@ -18,6 +21,7 @@ final class AudioMeter {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var deviceID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
+    private(set) var isListening = false
     private var bassLowpass: Float = 0
     private var trebleLowpass: Float = 0
 
@@ -34,7 +38,8 @@ final class AudioMeter {
         if status != noErr { throw CoreAudioError(step: step, status: status) }
     }
 
-    func start() async throws {
+    // sets everything up without starting to listen
+    func prepare() throws {
         let tap = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         tap.isPrivate = true
         tap.muteBehavior = .unmuted
@@ -55,7 +60,28 @@ final class AudioMeter {
         try Self.check(AudioDeviceCreateIOProcIDWithBlock(&procID, deviceID, queue) { [weak self] _, input, _, _, _ in
             self?.read(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)), channels: channels, sampleRate: sampleRate)
         }, "create reader")
-        try Self.check(AudioDeviceStart(deviceID, procID), "start")
+    }
+
+    func setListening(_ listening: Bool) {
+        guard listening != isListening, procID != nil else { return }
+        let status = listening ? AudioDeviceStart(deviceID, procID) : AudioDeviceStop(deviceID, procID)
+        if status == noErr { isListening = listening } else { NSLog("Audio listener \(listening ? "start" : "stop") failed: \(status)") }
+    }
+
+    // whether any app is playing sound through the Mac's current output (speakers, headphones...)
+    static func isSomethingPlaying() -> Bool {
+        var device = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return false }
+        var isRunning: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        address.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &isRunning) == noErr else { return false }
+        return isRunning != 0
     }
 
     private func tapFormat() throws -> AudioStreamBasicDescription {
