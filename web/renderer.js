@@ -119,8 +119,31 @@ gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
 const cover = loadCover();
+// The album's labels sit in the top corners of the cover square, as real text so they stay
+// readable (the ASCII conversion would scramble them).
+const LABEL_SIZE = 0.05;
+const LABEL_INSET = 0.035;
+
+function placeLabels() {
+  const dpr = window.devicePixelRatio || 1;
+  const size = surface.coverSize / dpr;
+  const left = surface.coverOrigin[0] / dpr;
+  const top = surface.coverOrigin[1] / dpr;
+  const inset = size * LABEL_INSET;
+  for (const label of document.querySelectorAll(".label")) {
+    label.style.fontSize = `${size * LABEL_SIZE}px`;
+    label.style.top = `${top + inset}px`;
+  }
+  document.getElementById("artist").style.left = `${left + inset}px`;
+  document.getElementById("title").style.right = `${innerWidth - (left + size) + inset}px`;
+}
+
 let surface = buildSurface();
-window.addEventListener("resize", () => { surface = buildSurface(); });
+placeLabels();
+window.addEventListener("resize", () => {
+  surface = buildSurface();
+  placeLabels();
+});
 
 let audio = createAudioState();
 let lastTime = performance.now() / 1000;

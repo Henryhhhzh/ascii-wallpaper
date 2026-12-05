@@ -123,13 +123,29 @@ float tailBand(vec2 frame) {
 
 vec2 displacement(vec2 uv) {
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
-  // the ball itself stays solid
-  float still = smooth01((length(uv - BALL_UV) - R_UV) / 0.012);
+  vec2 fromBall = art - BALL;
+  float dist = length(fromBall);
+  // the ball's own metal stays solid; the liquid lapped over its lower edge still moves.
+  // Told apart by colour: the metal is grey and not too dark, the liquid lilac or black.
+  vec3 here = textureLod(uCover, uv, 0.0).rgb;
+  bool metal = dist < R && max(here.r, max(here.g, here.b)) - min(here.r, min(here.g, here.b)) < 0.1
+            && dot(here, vec3(0.333)) > 0.1;
+  if (metal) return vec2(0.0);
+
   float p = push(art.x, art.y, uTime, 0.0);
   // the tail wanders from side to side as it flows away, like the old channel's snake
   vec2 frame = ballFrame(art);
   p += 26.0 * sin(TAU * (frame.x - SPEED * uTime) / 510.0) * tailBand(frame);
-  return vec2(p / ART_PER_UV, 0.0) * still;
+  vec2 shift = vec2(p, 0.0);
+
+  // the liquid licking round the ball's lower half: waves rolling around its rim, rising
+  // and falling against it, stronger on each hit
+  float rimBand = smooth01((dist - 0.75 * R) / (0.1 * R)) * smooth01((1.8 * R - dist) / (0.5 * R))
+                * smooth01((fromBall.y + 0.1 * R) / (0.3 * R));
+  vec2 out_ = fromBall / max(dist, 1.0);
+  float phase = atan(fromBall.y, fromBall.x) * 7.0 - uTime * 2.2 + dist / 18.0;
+  shift += (out_ * sin(phase) * 9.0 + vec2(-out_.y, out_.x) * cos(phase) * 6.0) * rimBand * uKick;
+  return shift / ART_PER_UV;
 }
 
 vec3 coverAt(vec2 uv) {

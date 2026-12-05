@@ -5,10 +5,21 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; }
+  .label {
+    position: absolute;
+    margin: 0;
+    font: 700 1px Menlo, monospace;
+    letter-spacing: 0.12em;
+    color: #ffd54a;
+    text-shadow: 0 0 0.35em rgba(255, 170, 40, 0.55);
+    white-space: nowrap;
+  }
 </style>
 </head>
 <body>
 <canvas id="screen"></canvas>
+<p class="label" id="artist">TAME IMPALA</p>
+<p class="label" id="title">CURRENTS</p>
 <script src="audio.js"></script>
 <script src="cover.js"></script>
 <script src="shaders.js"></script>
