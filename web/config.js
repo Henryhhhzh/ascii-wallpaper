@@ -126,6 +126,13 @@ const SCENE = {
     ],
   },
 
+  // The liquid flows along its stripes, away from the vanishing point, carrying its ripples
+  // past the ball, as if the ball were rolling up the stripes
+  flow: {
+    // how fast, in squares per second (0 = still)
+    speed: 0.015,
+  },
+
   // the stirred-up liquid behind the ball
   marbling: {
     // use the swirls traced from your copy of the cover (tools/trace-cover.sh), so they match

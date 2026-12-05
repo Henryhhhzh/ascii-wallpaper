@@ -83,8 +83,20 @@ float shockwave(float X, float Y) {
   return total;
 }
 
-// sideways push (in art pixels) of the lines at this art-space point. restingShove is how
+// how far (in art pixels) the music shoves the lines sideways here: the ball pushing them out
+// of its way on each hit, and the shockwaves travelling out from it. restingShove is how
 // strongly the ball's resting shape bends the lines (the cover already has that drawn in).
+float shove(float X, float Y, float restingShove) {
+  vec2 ahead = normalize(BALL - vec2(VX, VY));
+  float along = (X - BALL.x) * ahead.x + (Y - BALL.y) * ahead.y;
+  float across = (X - BALL.x) * ahead.y - (Y - BALL.y) * ahead.x;
+  float reach = max(along < 0.0 ? length(vec2(along, across)) : length(vec2(across, along * 1.9)), R);
+  float clear = across * (1.0 - pow(R / reach, 2.0));
+  return (uKick - 1.0 + restingShove) * 1.28 * (clear - across) + shockwave(X, Y) * 22.0 * sign(X - BALL.x);
+}
+
+// sideways push (in art pixels) of the lines at this art-space point: the music's shove, the
+// stirred-up wake and a slow swell everywhere else
 float push(float X, float Y, float t, float restingShove) {
   float k = TAU * t / LOOP;
   float w = (X - VX) / (Y - VY) + 0.035 * pow((Y - 300.0) / 1080.0, 2.0);
@@ -93,13 +105,7 @@ float push(float X, float Y, float t, float restingShove) {
   vec2 ahead = normalize(BALL - vec2(VX, VY));
   float along = (X - BALL.x) * ahead.x + (Y - BALL.y) * ahead.y;
   float across = (X - BALL.x) * ahead.y - (Y - BALL.y) * ahead.x;
-  float r = length(vec2(along, across));
-
-  // the ball shoves the lines out of its way (the cover already shows the resting shape,
-  // so only the extra shove from each hit is added)
-  float reach = max(along < 0.0 ? r : length(vec2(across, along * 1.9)), R);
-  float clear = across * (1.0 - pow(R / reach, 2.0));
-  float p = (uKick - 1.0 + restingShove) * 1.28 * (clear - across);
+  float p = shove(X, Y, restingShove);
 
   // behind it the lines are stirred up, each wiggling to its own rhythm, feathered at the edges
   float flow = along - SPEED * t;
@@ -113,7 +119,6 @@ float push(float X, float Y, float t, float restingShove) {
   p += (1.0 - v) * (2.0 + 6.0 * smooth01((along * 0.45 + R * 0.7 - abs(across) + 400.0) / 500.0) * smooth01((along + 200.0) / 300.0))
      * sin(X / 170.0 + Y / 240.0 - k * 2.0 + 0.5 * sin(Y / 90.0 - k));
   p += (Y - VY) * 0.0012 * sin(1000.0 / (Y - VY) * 40.0 + X / 300.0 - 2.0 * k);
-  p += shockwave(X, Y) * 22.0 * sign(X - BALL.x);
   return p;
 }
 
@@ -177,17 +182,21 @@ vec2 displacement(vec2 uv) {
   // the ball's own metal stays solid; the liquid lapped over its lower edge still moves
   if (isMetal(uv)) return vec2(0.0);
 
-  float p = push(art.x, art.y, uTime, 0.0);
-  // the tail wanders from side to side as it flows away, like the old channel's snake
+  // the coded cover's liquid flows by itself (flowCycle), so here only the music moves it.
+  // The photo's is bent about: stirred up behind the ball, swelling, drifting, and the tail
+  // wandering from side to side as it flows away, like the old channel's snake
   vec2 frame = ballFrame(art);
-  p += 26.0 * sin(TAU * (frame.x - SPEED * uTime) / 510.0) * tailBand(frame);
+  float p = CODED ? shove(art.x, art.y, 0.0)
+                  : push(art.x, art.y, uTime, 0.0) + 26.0 * sin(TAU * (frame.x - SPEED * uTime) / 510.0) * tailBand(frame);
   // the push moves a stripe sideways by p; liquid bulges across its stripes rather than
   // sliding along them, so the same move is made straight across the stripe here
   vec2 alongStripe = normalize(art - vec2(VX, VY));
   vec2 acrossStripe = vec2(-alongStripe.y, alongStripe.x);
   vec2 shift = acrossStripe * (p * acrossStripe.x);
-  vec2 wander = drift(art);
-  shift += acrossStripe * wander.x + alongStripe * wander.y;
+  if (!CODED) {
+    vec2 wander = drift(art);
+    shift += acrossStripe * wander.x + alongStripe * wander.y;
+  }
 
   // the liquid licking round the ball's lower half: waves rolling around its rim, rising
   // and falling against it, stronger on each hit

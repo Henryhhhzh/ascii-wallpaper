@@ -17,7 +17,11 @@ half as many is every second number, wider, so the swirls keep their shape.
      speckled sky) they're filled in smoothly from around them.
 
 It's stored as how far each point's stripe is from the one the plain formula (the stripes
-running to a vanishing point) would put there, which stays small and smooth.
+running to a vanishing point) would put there, in two parts:
+  - steady: the large-scale shape (how the stripes part round the ball and bunch up), carried
+    on smoothly beyond the square over the whole screen, so the stripes there run on without a
+    seam;
+  - ripples: the rest, which the shader lets flow downstream.
 """
 
 import base64
@@ -45,17 +49,37 @@ PADDING = 64
 START = (0.25, 0.35)
 # how far the filled-in parts are smoothed from around them, in pixels
 FILL_SMOOTHING = 24
+# the steady part: features bigger than this (pixels of the cover) ...
+STEADY_SMOOTHING = 40
+# ... over this area round the square (left, top, right, bottom, in squares), at this many
+# texels per square
+SCREEN = (-1.25, -0.5, 2.25, 1.5)
+STEADY_RESOLUTION = 64
 
 
 def gaussian_blur(image: np.ndarray, sigma: float) -> np.ndarray:
-    size = image.shape[0]
-    f = np.fft.fftfreq(size)
-    kernel = np.exp(-2 * (np.pi * sigma) ** 2 * (f[:, None] ** 2 + f[None, :] ** 2))
-    return np.real(np.fft.ifft2(np.fft.fft2(image) * kernel))
+    pad = int(3 * sigma) + 1
+    padded = np.pad(image, pad)
+    freq_y = np.fft.fftfreq(padded.shape[0])[:, None]
+    freq_x = np.fft.fftfreq(padded.shape[1])[None, :]
+    kernel = np.exp(-2 * (np.pi * sigma) ** 2 * (freq_x ** 2 + freq_y ** 2))
+    return np.real(np.fft.ifft2(np.fft.fft2(padded) * kernel))[pad:-pad, pad:-pad]
 
 
-def smooth_fill(values: np.ndarray, trust: np.ndarray, sigma: float) -> np.ndarray:
-    return gaussian_blur(values * trust, sigma) / np.maximum(gaussian_blur(trust, sigma), 1e-3)
+def blur(image: np.ndarray, sigma: float, weights: np.ndarray | None = None) -> np.ndarray:
+    """A Gaussian blur that doesn't wrap round or darken at the edges. With weights, it's a
+    weighted average, which also fills in where the weights are 0 from around them."""
+    weights = np.ones_like(image) if weights is None else weights
+    return gaussian_blur(image * weights, sigma) / np.maximum(gaussian_blur(weights, sigma), 1e-12)
+
+
+def fill(values: np.ndarray, trust: np.ndarray, sigma: float) -> np.ndarray:
+    """The values where they're trusted, filled in smoothly from around them where they're not
+    (from further afield where there's nothing trusted nearby)."""
+    near = blur(values, sigma, trust)
+    far = blur(values, 4 * sigma, trust)
+    nearby = ramp(blur(trust, sigma), 0.02, 0.2)
+    return trust * values + (1 - trust) * (nearby * near + (1 - nearby) * far)
 
 
 def grow(mask: np.ndarray, pixels: int) -> np.ndarray:
@@ -95,7 +119,7 @@ def band(spectrum: np.ndarray, freq_x: np.ndarray, freq_y: np.ndarray, period: f
 
 def stripe_direction(odd_x: np.ndarray, odd_y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The direction across the stripes (up to its sign) and how clearly there is one."""
-    xx, yy, xy = (gaussian_blur(a * b, 3) for a, b in ((odd_x, odd_x), (odd_y, odd_y), (odd_x, odd_y)))
+    xx, yy, xy = (blur(a * b, 3) for a, b in ((odd_x, odd_x), (odd_y, odd_y), (odd_x, odd_y)))
     angle = 0.5 * np.arctan2(2 * xy, xx - yy)
     clarity = np.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-9)
     return np.cos(angle), np.sin(angle), clarity
@@ -140,16 +164,16 @@ def count_stripes(phase_parts: tuple[np.ndarray, ...], direction: tuple[np.ndarr
         number[y, x] = number[py, px] + step / (2 * np.pi)
 
 
-def trace(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Returns each point's stripe number minus the formula's, the same smoothed (to carry on
-    beyond the square), and how much finer than usual the stripes are there."""
+def trace(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Returns each point's stripe number minus the formula's, and how much finer than usual the
+    stripes are there."""
     size = rgb.shape[0]
     luma = rgb @ np.array([0.299, 0.587, 0.114])
     objects = objects_mask(rgb)
 
     # under the objects, the liquid's average brightness, so their edges don't ring
     liquid = (~objects).astype(float)
-    luma = np.where(objects, smooth_fill(luma, liquid, 8), luma)
+    luma = fill(luma, liquid, 8)
 
     padded = np.pad(luma, PADDING, mode="reflect")
     spectrum = np.fft.fft2(padded - padded.mean())
@@ -167,16 +191,52 @@ def trace(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     start = (int(START[1] * size), int(START[0] * size))
     number = count_stripes((even, odd_x, odd_y), (across_x, across_y), reliability, start, formula[start])
 
-    shift = number - formula
-    trust = np.clip(gaussian_blur(ramp(clarity, 0.2, 0.4) * ramp(strength, 0.08, 0.2) * liquid, 2), 0, 1)
-    smooth = smooth_fill(shift, trust, FILL_SMOOTHING)
-    shift = trust * shift + (1 - trust) * smooth
+    trust = blur(ramp(clarity, 0.2, 0.4) * ramp(strength, 0.08, 0.2) * liquid, 2)
+    shift = fill(number - formula, trust, FILL_SMOOTHING)
 
     fine = band(spectrum, freq_x, freq_y, FINE_PERIOD)
     fine_amplitude = np.sqrt(sum(part ** 2 for part in fine))
-    share = gaussian_blur(fine_amplitude, 3) / (gaussian_blur(fine_amplitude, 3) + gaussian_blur(amplitude, 3))
-    fineness = ramp(share, 0.3, 0.6)
-    return shift, smooth, fineness
+    share = blur(fine_amplitude, 3) / (blur(fine_amplitude, 3) + blur(amplitude, 3))
+    return shift, ramp(share, 0.3, 0.6)
+
+
+def interpolation(positions: np.ndarray, count: int) -> np.ndarray:
+    """A matrix that reads `positions` (in texels) from `count` texels by linear interpolation,
+    the way the GPU does with clamp-to-edge."""
+    position = np.clip(positions, 0, count - 1)
+    low = np.minimum(np.floor(position).astype(int), count - 2)
+    matrix = np.zeros((len(positions), count))
+    matrix[np.arange(len(positions)), low] = 1 - (position - low)
+    matrix[np.arange(len(positions)), low + 1] = position - low
+    return matrix
+
+
+def split(shift: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Splits the shift into the steady part over the whole screen and the ripples."""
+    size = shift.shape[0]
+    steady = Image.fromarray(blur(shift, STEADY_SMOOTHING).astype(np.float32), "F")
+    steady = np.asarray(steady.resize((STEADY_RESOLUTION, STEADY_RESOLUTION), Image.BOX), dtype=float)
+
+    # beyond the square it's carried on smoothly: each point the average of its neighbours, until
+    # nothing changes, then softened so the stripes don't turn where the square ends
+    left, top = round(-SCREEN[0] * STEADY_RESOLUTION), round(-SCREEN[1] * STEADY_RESOLUTION)
+    width = round((SCREEN[2] - SCREEN[0]) * STEADY_RESOLUTION)
+    height = round((SCREEN[3] - SCREEN[1]) * STEADY_RESOLUTION)
+    known = np.zeros((height, width), bool)
+    known[top:top + STEADY_RESOLUTION, left:left + STEADY_RESOLUTION] = True
+    screen = np.zeros((height, width))
+    screen[known] = steady.ravel()
+    screen = np.where(known, screen, blur(screen, 16, known.astype(float)))
+    for _ in range(3000):
+        edged = np.pad(screen, 1, mode="edge")
+        average = (edged[:-2, 1:-1] + edged[2:, 1:-1] + edged[1:-1, :-2] + edged[1:-1, 2:]) / 4
+        screen = np.where(known, screen, average)
+    screen = blur(screen, 1.5)
+
+    # the ripples are what's left, against the steady part as the shader will read it
+    texels = (np.arange(size) + 0.5) / size * STEADY_RESOLUTION - 0.5
+    steady_here = interpolation(texels + top, height) @ screen @ interpolation(texels + left, width).T
+    return screen, shift - steady_here
 
 
 def halved(image: np.ndarray) -> np.ndarray:
@@ -190,16 +250,23 @@ def main() -> None:
     cover = Image.open(sys.argv[1]).convert("RGB")
     size = min(cover.size)
     rgb = np.asarray(cover.resize((size, size), Image.LANCZOS), dtype=float) / 255
+    shift, fineness = trace(rgb)
+    steady, ripples = split(shift)
     # the stripe numbers change smoothly, so half the cover's resolution is plenty
-    channels = np.dstack([halved(channel) for channel in trace(rgb)])
-    data = base64.b64encode(channels.astype("<f2").tobytes()).decode()
+    ripples = np.dstack([halved(ripples), halved(fineness)])
+
+    def encoded(values: np.ndarray) -> str:
+        return base64.b64encode(values.astype("<f2").tobytes()).decode()
+
     with open(sys.argv[2], "w") as out:
         out.write("const TRACED_SWIRLS = {\n")
         out.write(f"  vanishingPoint: [{VANISHING_POINT[0]}, {VANISHING_POINT[1]}],\n")
         out.write(f"  density: {DENSITY},\n")
-        out.write(f"  size: {channels.shape[0]},\n")
-        out.write("  // per point: stripe number minus the formula's, the same smoothed, fineness (16-bit floats)\n")
-        out.write(f'  data: "{data}",\n')
+        out.write("  // 16-bit floats, row by row from the top\n")
+        out.write(f"  steady: {{ area: [{', '.join(map(str, SCREEN))}], width: {steady.shape[1]}, height: {steady.shape[0]},\n")
+        out.write(f'            data: "{encoded(steady)}" }},\n')
+        out.write("  // per texel: ripples, fineness\n")
+        out.write(f'  ripples: {{ size: {ripples.shape[0]}, data: "{encoded(ripples)}" }},\n')
         out.write("};\n")
     print(f"wrote {sys.argv[2]}")
 

@@ -118,14 +118,12 @@ function loadCover() {
   return texture;
 }
 
-// The traced swirls are measurements: three 16-bit floats per texel, base64-encoded.
-function loadMeasurements({ size, data }) {
+// The traced swirls are measurements: 16-bit floats, base64-encoded.
+function loadMeasurements(data, width, height, channels) {
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  const [internalFormat, format] = channels === 1 ? [gl.R16F, gl.RED] : [gl.RG16F, gl.RG];
   const texture = createTexture(gl.LINEAR, gl.LINEAR);
-  // rows of three 16-bit values needn't start on a 4-byte boundary
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB16F, size, size, 0, gl.RGB, gl.HALF_FLOAT, new Uint16Array(bytes.buffer));
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, gl.HALF_FLOAT, new Uint16Array(bytes.buffer));
   return texture;
 }
 
@@ -138,7 +136,17 @@ gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
 const cover = IS_CODED ? null : loadCover();
-const swirls = HAS_TRACED_SWIRLS ? loadMeasurements(TRACED_SWIRLS) : null;
+const steady = HAS_TRACED_SWIRLS
+  ? loadMeasurements(TRACED_SWIRLS.steady.data, TRACED_SWIRLS.steady.width, TRACED_SWIRLS.steady.height, 1)
+  : null;
+const ripples = HAS_TRACED_SWIRLS
+  ? loadMeasurements(TRACED_SWIRLS.ripples.data, TRACED_SWIRLS.ripples.size, TRACED_SWIRLS.ripples.size, 2)
+  : null;
+if (ripples) {
+  // beyond the square the ripples carry on mirrored (and fade out), so there's no edge
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+}
 // The album's titles, drawn as real text so they stay readable, at exactly the position and
 // size they have on the cover (measured from it, as fractions of the square): a wide,
 // extended bold face in the cover's yellow.
@@ -206,7 +214,8 @@ function drawCells(now) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
   gl.viewport(0, 0, surface.cols, surface.rows);
   bindTexture(0, cover, uniforms.uCover);
-  bindTexture(2, swirls, uniforms.uSwirls);
+  bindTexture(2, steady, uniforms.uTracedSteady);
+  bindTexture(3, ripples, uniforms.uTracedRipples);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
   gl.uniform2f(uniforms.uScreen, surface.width, surface.height);
   gl.uniform2f(uniforms.uCoverOrigin, surface.coverOrigin[0], surface.coverOrigin[1]);
