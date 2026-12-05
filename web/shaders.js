@@ -134,11 +134,6 @@ void main() {
   float acrossB = toBall.x * ahead.y - toBall.y * ahead.x;
   Field F = field(X, Y, uTime);
   F.w += wave * 22.0 * sign(X - BALL.x) / (Y - VY);
-  // which way the line runs here, so it can be drawn as hairlines slanted the same way
-  float wRight = field(X + 1.0, Y, uTime).w + wave * 22.0 * sign(X + 1.0 - BALL.x) / (Y - VY);
-  float wDown = field(X, Y + 1.0, uTime).w + wave * 22.0 * sign(X - BALL.x) / (Y + 1.0 - VY);
-  float lean = atan(-(wDown - F.w), wRight - F.w);
-  lean = lean > 1.5708 ? lean - 3.14159 : (lean < -1.5708 ? lean + 3.14159 : lean);
   float f = fract(F.w * K);
   float line = smooth01((0.30 - abs(f - 0.5)) / 0.07);
 
@@ -180,7 +175,6 @@ void main() {
 
   vec2 b = (vec2(X, Y) - BALL) / R;
   float pump = 0.95 + 0.5 * uEnergy;
-  float ballLean = atan(-b.y / (b.x + 1e-4));
 
   // Like the cover the ball is only just sunk: the liquid laps over a sliver of its bottom
   // edge (furthest behind it), rising a little up its sides.
@@ -188,7 +182,7 @@ void main() {
   bool lapped = alongB > 0.15 * R && length(b) > rim;
   if (dot(b, b) < 1.0 && lapped && length(b) < rim + 0.07) {
     // the glossy crest of liquid curling over the ball's edge
-    outDot = vec4(clamp(LILAC * 1.15 * pump, 0.0, 1.0), 0.9 + 0.1 * (ballLean / 3.14159 + 0.5));
+    outDot = vec4(clamp(LILAC * 1.15 * pump, 0.0, 1.0), 1.0);
     return;
   }
   if (dot(b, b) < 1.0 && !lapped) {
@@ -206,7 +200,7 @@ void main() {
   float ring = 1.0 - smooth01((edgeDist - ringWidth) / 8.0);
   if (edgeDist > 0.0 && ring > 0.5 && dome > 0.5 && (poolSide > 0.5 || moltenSide > 0.5)) {
     vec3 hotEdge = poolSide > 0.5 ? PINK : mix(PINK, ORANGE, 0.35);
-    outDot = vec4(clamp(hotEdge * (0.9 + 0.4 * (uPulse - 0.75)) * pump, 0.0, 1.0), 0.9 + 0.1 * (ballLean / 3.14159 + 0.5));
+    outDot = vec4(clamp(hotEdge * (0.9 + 0.4 * (uPulse - 0.75)) * pump, 0.0, 1.0), 1.0);
     return;
   }
   float gap = smooth01((edgeDist - 4.0) / 10.0);
@@ -219,75 +213,39 @@ void main() {
 
   // alpha 1 = this dot is on a line; alpha 0 = gap (rgb holds a faint colour for the '.' fill,
   // stored at 1/4 strength so it barely feeds the bloom)
-  outDot = line > 0.45 ? vec4(clamp(col / max(line, 0.4), 0.0, 1.0), 0.9 + 0.1 * (lean / 3.14159 + 0.5)) : vec4(faint * gap * 0.25, 0.0);
+  outDot = line > 0.45 ? vec4(clamp(col / max(line, 0.4), 0.0, 1.0), 1.0) : vec4(faint * gap * 0.25, 0.0);
 }
 `;
 
-// Pass 2: one invocation per character cell. Packs the cell's 2x4 dots into an 8-bit
-// shape code, and looks up which ASCII character has the closest shape.
-// Ball cells instead use a brightness ramp, since the ball is shading, not strokes.
+// Pass 2: one invocation per character cell, working like an image-to-ASCII converter:
+// average the colour of the cell's 2x4 dots, pick a character by brightness from a long
+// ramp (sparse ' .`' for dark up to dense 'B@$' for bright), and draw it in that colour.
 const CELL_SHADER = `#version 300 es
 precision highp float;
 
 uniform sampler2D uDotTex;
-uniform sampler2D uShapeToGlyph;
 uniform float uRampStart;
 uniform float uRampLength;
-uniform float uDotGlyph;
-uniform float uDashGlyph;
-uniform float uHatchGlyph;
-uniform float uBackGlyph;
-uniform float uForwardGlyph;
 
 out vec4 outCell;
 
 void main() {
   ivec2 cell = ivec2(gl_FragCoord.xy);
-  int shape = 0;
   vec3 sum = vec3(0.0);
-  float count = 0.0;
-  vec3 ballSum = vec3(0.0);
-  float ballCount = 0.0;
-  vec3 rippleSum = vec3(0.0);
-  float rippleCount = 0.0;
-  float rippleKind = 0.0;
-
   for (int row = 0; row < 4; row++) {
     for (int col = 0; col < 2; col++) {
-      vec4 dotValue = texelFetch(uDotTex, ivec2(cell.x * 2 + col, cell.y * 4 + 3 - row), 0);
-      if (dotValue.a > 0.25 && dotValue.a < 0.75) {
-        ballSum += dotValue.rgb;
-        ballCount += 1.0;
-      } else if (dotValue.a > 0.75 && dotValue.a < 0.875) {
-        rippleSum += dotValue.rgb;
-        rippleCount += 1.0;
-        rippleKind += dotValue.a;
-      } else if (dotValue.a >= 0.875) {
-        sum += dotValue.rgb;
-        count += 1.0;
-      }
+      vec4 dotValue = texelFetch(uDotTex, ivec2(cell.x * 2 + col, cell.y * 4 + row), 0);
+      // gap dots store their faint colour at 1/4 strength (so they barely bloom); the silver
+      // ball is the brightest thing on the cover, so it's lifted above the purple field
+      sum += dotValue.a < 0.25 ? dotValue.rgb * 2.0
+           : dotValue.a < 0.75 ? min(dotValue.rgb * 1.7 + 0.3, 1.0)
+           : dotValue.rgb * 0.8;
     }
   }
-  if (ballCount >= 4.0) {
-    vec3 colour = ballSum / ballCount;
-    float lum = max(colour.r, max(colour.g, colour.b));
-    float step = min(floor(lum * uRampLength), uRampLength - 1.0);
-    outCell = vec4(colour, (uRampStart + step) / 255.0);
-    return;
-  }
-  if (rippleCount >= 2.0) {
-    float kind = rippleKind / rippleCount;
-    float glyph = kind < 0.815 ? uDashGlyph : kind < 0.845 ? uBackGlyph : uForwardGlyph;
-    outCell = vec4(rippleSum / rippleCount, glyph / 255.0);
-    return;
-  }
-  if (count == 0.0) {
-    vec3 faint = texelFetch(uDotTex, ivec2(cell.x * 2, cell.y * 4 + 1), 0).rgb * 4.0;
-    outCell = vec4(faint, uDotGlyph / 255.0);
-    return;
-  }
-  // line cells are drawn as hairlines straight from the dots in the final pass
-  outCell = vec4(sum / count, uHatchGlyph / 255.0);
+  vec3 colour = sum / 8.0;
+  float lum = clamp(max(colour.r, max(colour.g, colour.b)), 0.0, 1.0);
+  float step = min(floor(lum * uRampLength), uRampLength - 1.0);
+  outCell = vec4(colour / max(lum, 0.001) * (0.35 + 0.65 * lum), (uRampStart + step) / 255.0);
 }
 `;
 
@@ -303,38 +261,17 @@ uniform vec2 uCellSize;
 uniform vec2 uDots;
 uniform vec2 uDotPitch;
 uniform float uGlyphCount;
-uniform float uHatchGlyph;
 uniform float uBloom;
 
 out vec4 outColor;
-
-// Like the reference: every line is a bundle of thin parallel hairlines, one per dot column,
-// slanted the way the line runs, filling exactly the dots that are on (so edges step blockily).
-float hairlines(vec4 lineDot) {
-  if (lineDot.a < 0.875) return 0.0;
-  // angle of the line from vertical (+ leans like '\\'), snapped to 15 degree steps like a font's strokes
-  float lean = ((lineDot.a - 0.9) / 0.1 - 0.5) * 3.14159;
-  float snapped = floor(lean / 0.2618 + 0.5) * 0.2618;
-  vec2 across = vec2(cos(snapped), sin(snapped));
-  // one stroke per character: steep lines repeat every cell across, flat ones every row down
-  float spacing = abs(across.x) > 0.5 ? uCellSize.x * abs(across.x) : uCellSize.y * 0.5 * abs(across.y);
-  float p = dot(gl_FragCoord.xy, across);
-  float halfWidth = max(uCellSize.x * 0.11, 0.7);
-  return clamp(halfWidth + 0.5 - abs(fract(p / spacing) - 0.5) * spacing, 0.0, 1.0);
-}
 
 void main() {
   vec2 p = gl_FragCoord.xy / uCellSize;
   vec4 cell = texelFetch(uCells, ivec2(p), 0);
   float glyph = floor(cell.a * 255.0 + 0.5);
   vec2 local = fract(p);
-  vec3 glow = textureLod(uDotTex, gl_FragCoord.xy / uDotPitch / uDots, 2.5).rgb;
-  if (glyph == uHatchGlyph) {
-    vec4 lineDot = texelFetch(uDotTex, ivec2(gl_FragCoord.xy / uDotPitch), 0);
-    outColor = vec4(lineDot.rgb * hairlines(lineDot) + glow * uBloom, 1.0);
-    return;
-  }
   float ink = texture(uAtlas, vec2((glyph + local.x) / uGlyphCount, local.y)).a;
+  vec3 glow = textureLod(uDotTex, gl_FragCoord.xy / uDotPitch / uDots, 2.5).rgb;
   outColor = vec4(cell.rgb * ink + glow * uBloom, 1.0);
 }
 `;

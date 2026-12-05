@@ -3,19 +3,14 @@
 const ART_VIEW_TOP = 120;
 const ART_VIEW_HEIGHT = 1080;
 const ART_CENTRE_X = 540;
-// Each character covers 2x4 dots. Sized from the reference video, where the ball is
-// about 15 rows tall; each line is a bundle of 3-4 thin strokes (one per dot column)
-// with a dark gap of about 2 strokes before the next.
-const DOT_W_ART = 3.1;
-const DOT_H_ART = 4.0;
+// Each character covers 2x4 dots. Sized like an image-to-ASCII conversion of the cover,
+// where the ball is about 21 characters wide and characters are about twice as tall as wide.
+const DOT_W_ART = 4.2;
+const DOT_H_ART = 3.8;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
-// The reference video's characters: line strokes for the field, a brightness ramp for the ball.
-const STROKES = " .-_|/\\<>";
-const RAMP = ".:-=+*#%@";
-const GLYPHS = STROKES + RAMP;
-// Marks a cell whose lines are drawn as hairlines from the dots rather than from a glyph.
-const HATCH_GLYPH = 254;
+// Characters from darkest (sparse) to brightest (dense), as image-to-ASCII converters use.
+const GLYPHS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
 const DOTS_X = 2;
 const DOTS_Y = 4;
 
@@ -64,67 +59,29 @@ function createTarget(texture) {
   return framebuffer;
 }
 
-// Draws every glyph once into a strip, and measures how much ink each glyph puts
-// in each of its 2x4 regions (its "shape").
+// Draws every glyph once into a strip, one cell each.
 function buildAtlas(cellW, cellH) {
   const atlas = document.createElement("canvas");
   atlas.width = cellW * GLYPHS.length;
   atlas.height = cellH;
-  const ctx = atlas.getContext("2d", { willReadFrequently: true });
-  // Stretch each glyph so '|' spans the full cell height and every glyph fills the cell width,
-  // like the reference: neighbouring '\\' and '|' characters join into continuous lines.
-  ctx.font = "100px Menlo, monospace";
-  const bar = ctx.measureText("|");
-  const scaleY = cellH / (bar.actualBoundingBoxAscent + bar.actualBoundingBoxDescent);
+  const ctx = atlas.getContext("2d");
+  // Normal monospace characters, squeezed or stretched sideways just enough to fill the cell width.
+  const size = cellH * 0.85;
+  ctx.font = `${size}px Menlo, monospace`;
   const scaleX = cellW / ctx.measureText("M").width;
   ctx.fillStyle = "#fff";
   [...GLYPHS].forEach((ch, i) => {
     ctx.save();
-    ctx.translate(i * cellW, bar.actualBoundingBoxAscent * scaleY);
-    ctx.scale(scaleX, scaleY);
+    ctx.translate(i * cellW, cellH * 0.78);
+    ctx.scale(scaleX, 1);
     ctx.fillText(ch, 0, 0);
     ctx.restore();
-  });
-
-  const pixels = ctx.getImageData(0, 0, atlas.width, atlas.height).data;
-  const shapes = [...STROKES].map((_, g) => {
-    const ink = new Array(DOTS_X * DOTS_Y).fill(0);
-    for (let y = 0; y < cellH; y++) {
-      for (let x = 0; x < cellW; x++) {
-        const region = Math.floor((y * DOTS_Y) / cellH) * DOTS_X + Math.floor((x * DOTS_X) / cellW);
-        ink[region] += pixels[(y * atlas.width + g * cellW + x) * 4 + 3] / 255;
-      }
-    }
-    const peak = Math.max(...ink);
-    return ink.map((v) => (peak > 0 ? v / peak : 0));
   });
 
   const texture = createTexture(gl.NEAREST, gl.NEAREST);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  return { texture, shapes };
-}
-
-// For each of the 256 possible on/off patterns of a cell's 8 dots, pick the glyph whose
-// shape is closest. So a diagonal of dots becomes '/', a column becomes '|', and so on.
-function buildShapeToGlyph(shapes) {
-  const table = new Uint8Array(256);
-  for (let pattern = 0; pattern < 256; pattern++) {
-    let best = 0;
-    let bestError = Infinity;
-    shapes.forEach((shape, g) => {
-      const error = shape.reduce((sum, ink, bit) => sum + (((pattern >> bit) & 1) - ink) ** 2, 0);
-      if (error < bestError) {
-        bestError = error;
-        best = g;
-      }
-    });
-    table[pattern] = best;
-  }
-  const texture = createTexture(gl.NEAREST, gl.NEAREST);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 1, 0, gl.RED, gl.UNSIGNED_BYTE, table);
   return texture;
 }
 
@@ -157,8 +114,7 @@ function buildSurface() {
     width, height, pitchX, pitchY, artPerDot, cellW, cellH, cols, rows, dotCols, dotRows, origin,
     dotTexture, dotTarget: createTarget(dotTexture),
     cellTexture, cellTarget: createTarget(cellTexture),
-    atlas: atlas.texture,
-    shapeToGlyph: buildShapeToGlyph(atlas.shapes),
+    atlas,
   };
 }
 
@@ -216,14 +172,8 @@ function drawCells() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
   gl.viewport(0, 0, surface.cols, surface.rows);
   bindTexture(0, surface.dotTexture, uniforms.uDotTex);
-  bindTexture(1, surface.shapeToGlyph, uniforms.uShapeToGlyph);
-  gl.uniform1f(uniforms.uRampStart, STROKES.length);
-  gl.uniform1f(uniforms.uRampLength, RAMP.length);
-  gl.uniform1f(uniforms.uDotGlyph, GLYPHS.indexOf("."));
-  gl.uniform1f(uniforms.uDashGlyph, GLYPHS.indexOf("-"));
-  gl.uniform1f(uniforms.uHatchGlyph, HATCH_GLYPH);
-  gl.uniform1f(uniforms.uBackGlyph, GLYPHS.indexOf("\\"));
-  gl.uniform1f(uniforms.uForwardGlyph, GLYPHS.indexOf("/"));
+  gl.uniform1f(uniforms.uRampStart, 0);
+  gl.uniform1f(uniforms.uRampLength, GLYPHS.length);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -239,7 +189,6 @@ function drawScreen() {
   gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
   gl.uniform2f(uniforms.uDotPitch, surface.pitchX, surface.pitchY);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
-  gl.uniform1f(uniforms.uHatchGlyph, HATCH_GLYPH);
   gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
