@@ -148,8 +148,17 @@ vec2 displacement(vec2 uv) {
   return shift / ART_PER_UV;
 }
 
+// The cover's printed titles are too small to survive as ASCII, so they're painted over
+// with the background just below them, and drawn on top as real text instead.
+vec3 withoutTitles(vec2 uv) {
+  vec3 c = textureLod(uCover, uv, 0.0).rgb;
+  bool titleRow = uv.y > 0.012 && uv.y < 0.045 && (uv.x < 0.26 || uv.x > 0.78);
+  bool yellowish = c.r > 0.35 && c.g > 0.25 && c.b < c.g * 0.75;
+  return titleRow && yellowish ? textureLod(uCover, uv + vec2(0.0, 0.03), 0.0).rgb : c;
+}
+
 vec3 coverAt(vec2 uv) {
-  vec3 c = textureLod(uCover, uv - displacement(uv), 0.0).rgb * COVER_GAIN;
+  vec3 c = withoutTitles(uv - displacement(uv)) * COVER_GAIN;
   // as before: the red line, pink pool and molten trail flash with each hit (brightness
   // follows the pulse, which rests at 0.75), the ball pumps a little, the liquid more, and
   // shockwaves flare pink-white across the lines as they pass
@@ -224,9 +233,8 @@ void main() {
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
   vec2 uv = (fromTop - uCoverOrigin) / uCoverSize;
 
-  // the cover shows through in the middle, feathered off before its edges, and before its
-  // top where the title is
-  float inCover = smooth01(min(uv.x, 1.0 - uv.x) / 0.15) * smooth01((1.0 - uv.y) / 0.12) * smooth01((uv.y - 0.12) / 0.1);
+  // the whole cover square shows, its edges softened just slightly into the field
+  float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
   vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(fieldAround(uv), coverAt(uv), inCover);
 
   // characters are picked from the brightness without the music's pump, so the music makes

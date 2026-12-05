@@ -119,30 +119,46 @@ gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
 const cover = loadCover();
-// The album's labels sit in the top corners of the cover square, as real text so they stay
-// readable (the ASCII conversion would scramble them).
-const LABEL_SIZE = 0.05;
-const LABEL_INSET = 0.035;
+// The album's titles, drawn as real text so they stay readable, at exactly the position and
+// size they have on the cover (measured from it, as fractions of the square): a wide,
+// extended bold face in the cover's yellow.
+const LABELS = [
+  { text: "TAME IMPALA", left: 0.041, right: 0.245 },
+  { text: "CURRENTS", left: 0.794, right: 0.955 },
+];
+const LABEL_TOP = 0.021;
+const LABEL_BOTTOM = 0.036;
+const LABEL_COLOUR = "#f2cc3d";
+const labelCanvas = document.getElementById("labels");
 
-function placeLabels() {
-  const dpr = window.devicePixelRatio || 1;
-  const size = surface.coverSize / dpr;
-  const left = surface.coverOrigin[0] / dpr;
-  const top = surface.coverOrigin[1] / dpr;
-  const inset = size * LABEL_INSET;
-  for (const label of document.querySelectorAll(".label")) {
-    label.style.fontSize = `${size * LABEL_SIZE}px`;
-    label.style.top = `${top + inset}px`;
+function drawLabels() {
+  labelCanvas.width = surface.width;
+  labelCanvas.height = surface.height;
+  const ctx = labelCanvas.getContext("2d");
+  const size = surface.coverSize;
+  const [x0, y0] = surface.coverOrigin;
+  const capHeight = (LABEL_BOTTOM - LABEL_TOP) * size;
+  ctx.fillStyle = LABEL_COLOUR;
+  ctx.shadowColor = "rgba(255, 170, 40, 0.6)";
+  ctx.shadowBlur = capHeight * 0.4;
+  for (const label of LABELS) {
+    ctx.font = `bold 100px "Helvetica Neue", Helvetica, sans-serif`;
+    const m = ctx.measureText(label.text);
+    const scaleY = capHeight / m.actualBoundingBoxAscent;
+    const scaleX = ((label.right - label.left) * size) / (m.actualBoundingBoxRight + m.actualBoundingBoxLeft);
+    ctx.save();
+    ctx.translate(x0 + label.left * size + m.actualBoundingBoxLeft * scaleX, y0 + LABEL_BOTTOM * size);
+    ctx.scale(scaleX, scaleY);
+    ctx.fillText(label.text, 0, 0);
+    ctx.restore();
   }
-  document.getElementById("artist").style.left = `${left + inset}px`;
-  document.getElementById("title").style.right = `${innerWidth - (left + size) + inset}px`;
 }
 
 let surface = buildSurface();
-placeLabels();
+drawLabels();
 window.addEventListener("resize", () => {
   surface = buildSurface();
-  placeLabels();
+  drawLabels();
 });
 
 let audio = createAudioState();
