@@ -10,7 +10,7 @@ OURS="$HOME/Movies/currents-lockscreen.mov"
 BACKUP_DIR="$HOME/Movies/aerial-backup"
 
 if [ "${1:-}" = "--undo" ]; then
-  for f in "$BACKUP_DIR"/*.mov; do cp "$f" "$AERIALS/"; echo "restored $(basename "$f")"; done
+  for f in "$BACKUP_DIR"/*.mov; do cat "$f" > "$AERIALS/$(basename "$f")"; echo "restored $(basename "$f")"; done
 else
   TARGET="$AERIALS/${1:-}.mov"
   if [ -z "${1:-}" ] || [ ! -e "$TARGET" ]; then
@@ -20,7 +20,8 @@ else
   fi
   mkdir -p "$BACKUP_DIR"
   [ -e "$BACKUP_DIR/$1.mov" ] || cp "$TARGET" "$BACKUP_DIR/"
-  cp "$OURS" "$TARGET"
+  # written over in place, so the file keeps the attributes macOS set on it
+  cat "$OURS" > "$TARGET"
   echo "replaced $1 (original backed up in $BACKUP_DIR)"
 fi
-killall WallpaperAgent 2>/dev/null || true
+killall WallpaperAerialsExtension WallpaperAgent 2>/dev/null || true

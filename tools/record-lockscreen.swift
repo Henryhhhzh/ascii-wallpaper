@@ -8,11 +8,15 @@ import VideoToolbox
 import WebKit
 
 // matches Apple's own aerial videos, which the lock screen's player expects:
-// 4K, 240 fps, 10-bit HEVC tagged as Rec. 709 / sRGB
+// 4K, 240 fps, 10-bit HEVC tagged as Rec. 709 / sRGB, a keyframe every second
 let PIXEL_W = 3840
 let PIXEL_H = 2160
 let FPS = 240
-let BITRATE = 12_000_000
+let BITRATE = 14_000_000
+// The lock screen speeds the aerial up and down by dropping frames, which needs the video
+// split into HEVC "temporal layers": a base layer of 15 fps that plays on its own, with the
+// rest layered on top. Without them it plays once, then goes black on later locks.
+let BASE_LAYER_FPS = 15
 // The lock screen resumes an aerial where it last stopped, assuming Apple's ~6 minute
 // length; a shorter video freezes when it resumes past its end. So the loop is repeated
 // until the video is at least this long.
@@ -92,45 +96,64 @@ func repeatLoop(from loopURL: URL) {
   }
 }
 
+// Frames go straight to Apple's hardware HEVC encoder (VideoToolbox), which exposes the
+// temporal-layer settings; AVAssetWriter is only used to save the encoded frames.
+func makeEncoder() -> VTCompressionSession {
+  var session: VTCompressionSession?
+  let status = VTCompressionSessionCreate(
+    allocator: nil, width: Int32(pixelW), height: Int32(pixelH), codecType: kCMVideoCodecType_HEVC,
+    encoderSpecification: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary,
+    imageBufferAttributes: [
+      kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferWidthKey: pixelW,
+      kCVPixelBufferHeightKey: pixelH,
+    ] as CFDictionary,
+    compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+  guard status == noErr, let session else { fatalError("couldn't create encoder: \(status)") }
+  let settings: [CFString: Any] = [
+    kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_HEVC_Main10_AutoLevel,
+    kVTCompressionPropertyKey_ExpectedFrameRate: FPS,
+    kVTCompressionPropertyKey_BaseLayerFrameRate: BASE_LAYER_FPS,
+    kVTCompressionPropertyKey_AllowFrameReordering: true,
+    kVTCompressionPropertyKey_RealTime: false,
+    kVTCompressionPropertyKey_AverageBitRate: BITRATE,
+    kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 1,
+    kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
+    kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_sRGB,
+    kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+  ]
+  for (key, value) in settings {
+    let status = VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
+    if status != noErr { fatalError("encoder refused \(key): \(status)") }
+  }
+  VTCompressionSessionPrepareToEncodeFrames(session)
+  return session
+}
+
 func record(loop: Double) {
   let loopURL = outURL.deletingLastPathComponent().appendingPathComponent("one-loop.mov")
   try? FileManager.default.removeItem(at: loopURL)
   let writer = try! AVAssetWriter(outputURL: loopURL, fileType: .mov)
-  let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-    AVVideoCodecKey: AVVideoCodecType.hevc,
-    AVVideoWidthKey: pixelW,
-    AVVideoHeightKey: pixelH,
-    AVVideoCompressionPropertiesKey: [
-      AVVideoAverageBitRateKey: BITRATE,
-      AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
-      AVVideoExpectedSourceFrameRateKey: FPS,
-    ],
-    AVVideoColorPropertiesKey: [
-      AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-      AVVideoTransferFunctionKey: "IEC_sRGB",
-      AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-    ],
-  ])
-  let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-    kCVPixelBufferWidthKey as String: pixelW,
-    kCVPixelBufferHeightKey as String: pixelH,
-  ])
+  let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil)
+  input.expectsMediaDataInRealTime = false
   writer.add(input)
   writer.startWriting()
   writer.startSession(atSourceTime: .zero)
+  let encoder = makeEncoder()
+  let pool = VTCompressionSessionGetPixelBufferPool(encoder)!
 
   // frame N would be the same as frame 0, so the loop stops one frame short of it
   let frameCount = Int((loop * Double(FPS)).rounded())
   func next(_ i: Int) {
     if i == frameCount {
+      VTCompressionSessionCompleteFrames(encoder, untilPresentationTimeStamp: .invalid)
       input.markAsFinished()
       writer.finishWriting { DispatchQueue.main.async { repeatLoop(from: loopURL) } }
       return
     }
     render(at: loop * Double(i) / Double(frameCount)) { image in
       var buffer: CVPixelBuffer?
-      CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+      CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
       let pixels = buffer!
       CVPixelBufferLockBaseAddress(pixels, [])
       let context = CGContext(
@@ -139,8 +162,15 @@ func record(loop: Double) {
         bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
       context.draw(image, in: CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
       CVPixelBufferUnlockBaseAddress(pixels, [])
-      while !input.isReadyForMoreMediaData { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-      adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(FPS)))
+      let time = CMTime(value: CMTimeValue(i), timescale: CMTimeScale(FPS))
+      VTCompressionSessionEncodeFrame(
+        encoder, imageBuffer: pixels, presentationTimeStamp: time,
+        duration: CMTime(value: 1, timescale: CMTimeScale(FPS)), frameProperties: nil, infoFlagsOut: nil
+      ) { status, _, sample in
+        guard status == noErr, let sample else { fatalError("encoding failed: \(status)") }
+        while !input.isReadyForMoreMediaData { usleep(1000) }
+        input.append(sample)
+      }
       if i % 1000 == 0 { print("frame \(i)/\(frameCount)") }
       next(i + 1)
     }
