@@ -22,10 +22,6 @@ uniform float uPulse;
 uniform float uEnergy;
 uniform vec2 uRipples[4];
 uniform float uRampLength;
-uniform float uDashGlyph;
-uniform float uBackGlyph;
-uniform float uBarGlyph;
-uniform float uForwardGlyph;
 
 out vec4 outCell;
 
@@ -294,55 +290,6 @@ vec3 background(vec2 uv) {
   return mix(colour, redInk, red);
 }
 
-// Which way the current's lines run at a point, as a screen direction (y down), with how
-// clearly they run one way (1 = clean parallel lines, 0 = no direction).
-//
-// Inside the cover the stripes are about one character apart, too fine to show as separate
-// lines by brightness alone, so instead each liquid character is a stroke along the stripes
-// and neighbouring strokes join into lines. The direction is found from the cover's
-// brightness gradients (stripes run across them), taken where the liquid's motion has moved
-// them, so the lines bend and wiggle with it.
-float coverLuma(vec2 rest) { return dot(withoutTitles(rest), vec3(0.299, 0.587, 0.114)); }
-
-vec3 coverStripes(vec2 uv) {
-  const float E = 0.0016;
-  vec2 rest = uv - displacement(uv);
-  vec2 restX = uv + vec2(E, 0.0) - displacement(uv + vec2(E, 0.0));
-  vec2 restY = uv + vec2(0.0, E) - displacement(uv + vec2(0.0, E));
-  mat2 toRest = mat2((restX - rest) / E, (restY - rest) / E);
-
-  mat2 tensor = mat2(0.0);
-  for (int i = 0; i < 3; i++) {
-    vec2 p = rest + (i == 1 ? vec2(0.002, 0.0) : i == 2 ? vec2(0.0, 0.002) : vec2(0.0));
-    vec2 g = vec2(coverLuma(p + vec2(E, 0.0)) - coverLuma(p - vec2(E, 0.0)),
-                  coverLuma(p + vec2(0.0, E)) - coverLuma(p - vec2(0.0, E)));
-    tensor += mat2(g.x * g.x, g.x * g.y, g.x * g.y, g.y * g.y);
-  }
-  tensor = transpose(toRest) * tensor * toRest;
-  float a = tensor[0][0], b = tensor[0][1], c = tensor[1][1];
-  float spread = sqrt((a - c) * (a - c) + 4.0 * b * b);
-  float across = 0.5 * atan(2.0 * b, a - c);
-  return vec3(-sin(across), cos(across), spread / (a + c + 1e-9));
-}
-
-vec3 fieldStripes(vec2 uv) {
-  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
-  float w = fieldW(art.x, art.y);
-  vec2 g = vec2(fieldW(art.x + 1.0, art.y) - w, fieldW(art.x, art.y + 1.0) - w);
-  return vec3(normalize(vec2(-g.y, g.x) + 1e-9), 1.0);
-}
-
-// the stroke character that best follows a direction: '-' flat, '\\' and '/' along the
-// diagonals of a character cell, '|' upright
-float strokeGlyph(vec2 dir) {
-  float angle = degrees(atan(dir.y * uCellSize.x, dir.x * uCellSize.y));
-  angle = mod(angle, 180.0);
-  return angle < 22.5 || angle >= 157.5 ? uDashGlyph
-       : angle < 67.5 ? uBackGlyph
-       : angle < 112.5 ? uBarGlyph
-       : uForwardGlyph;
-}
-
 // the liquid, as opposed to the dark sky or the red/pink/yellow parts (the ball is checked
 // separately)
 bool isLiquid(vec3 colour) {
@@ -382,12 +329,8 @@ void main() {
   float lum = clamp((dot(colour, vec3(0.299, 0.587, 0.114)) / (COVER_GAIN * pump) - 0.1) * 1.6, 0.0, 1.0);
   float glyph = min(floor(lum * uRampLength), uRampLength - 1.0);
 
-  // the current's lines: liquid characters become strokes along them
-  if (isLiquid(colour / pump) && !(inCover > 0.5 && isMetal(uv))) {
-    vec3 stripes = inCover > 0.5 ? coverStripes(uv) : fieldStripes(uv);
-    if (stripes.z > 0.25) glyph = strokeGlyph(stripes.xy);
-    colour *= shimmer(uv);
-  }
+  // the liquid's characters stay as they are, while light flows across their colour
+  if (isLiquid(colour / pump) && !(inCover > 0.5 && isMetal(uv))) colour *= shimmer(uv);
 
   // when the music pushes a colour past full brightness, scale it back as a whole so it keeps
   // its hue instead of clipping to white
