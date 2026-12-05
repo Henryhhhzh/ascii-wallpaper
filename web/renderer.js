@@ -5,9 +5,9 @@ const ART_VIEW_HEIGHT = 1080 * ZOOM_OUT;
 const ART_VIEW_TOP = 540 - ART_VIEW_HEIGHT / 2;
 const ART_CENTRE_X = 540;
 // Each character covers 2x4 dots. Sized from the reference video, where the ball is
-// about 20 characters wide and 7-8 rows tall (characters are narrow and tall).
-const DOT_W_ART = 6.1;
-const DOT_H_ART = 8.0;
+// about 33 characters wide and 15 rows tall (characters are narrow and tall).
+const DOT_W_ART = 3.8;
+const DOT_H_ART = 4.2;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.

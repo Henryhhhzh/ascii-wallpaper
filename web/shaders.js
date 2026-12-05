@@ -109,15 +109,14 @@ vec3 ballColour(vec2 b) {
 }
 
 // How the ball sits sunk in the surface (replicated from the reference video's frames):
-// below the waterline, and in a pool around its base, the surface is still and drawn as
-// flat horizontal ripples; a dark cap with a few ripples sits just in front of (above) it;
-// pink splashes sit at the waterline and where the red line hits.
-const float WATERLINE = 0.55;
+// a dark cap with a few flat ripples sits just in front of (above) it, and small pink
+// splashes sit at its bottom corners and where the red line hits.
 
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 
 // 1 on the two middle dot-rows of a character row (so the cell becomes '-'), in broken dashes
 float ripple(ivec2 cell, float X, float density) {
+  X *= 0.6;
   int row = cell.y % 4;
   if (row != 1 && row != 2) return 0.0;
   float textRow = float(cell.y / 4);
@@ -126,9 +125,9 @@ float ripple(ivec2 cell, float X, float density) {
 }
 
 bool inSplash(vec2 rel) {
-  vec2 a = (rel - vec2(-0.90, 0.55)) / vec2(0.18, 0.12);
-  vec2 c = (rel - vec2(0.86, 0.55)) / vec2(0.16, 0.12);
-  vec2 top = (rel - vec2(-0.30, -0.98)) / vec2(0.28, 0.10);
+  vec2 a = (rel - vec2(-0.62, 0.86)) / vec2(0.10, 0.07);
+  vec2 c = (rel - vec2(0.60, 0.86)) / vec2(0.08, 0.07);
+  vec2 top = (rel - vec2(-0.25, -0.97)) / vec2(0.15, 0.06);
   return dot(a, a) < 1.0 || dot(c, c) < 1.0 || dot(top, top) < 1.0;
 }
 
@@ -201,21 +200,12 @@ void main() {
     return;
   }
 
-  vec2 pool = vec2(b.x / 1.45, (b.y - 0.78) / 0.42);
-  bool inPool = dot(pool, pool) < 1.0 && (!inBall || b.y > WATERLINE);
-  if (inPool) {
-    float closeness = 1.0 - dot(pool, pool);
-    vec3 still = mix(vec3(0.30, 0.26, 0.38), vec3(0.72, 0.68, 0.80), closeness) * pump;
-    outDot = ripple(cell, X, 0.55 + 0.4 * closeness) > 0.5 ? vec4(still, 0.85) : vec4(0.0);
-    return;
-  }
-
   if (inBall) {
     outDot = vec4(clamp(ballColour(b) * pump, 0.0, 1.0), 0.5);
     return;
   }
 
-  vec2 cap = vec2(b.x / 0.95, (b.y + 1.0) / 0.40);
+  vec2 cap = vec2(b.x / 0.75, (b.y + 1.0) / 0.45);
   if (dot(cap, cap) < 1.0) {
     vec3 dim = vec3(0.45, 0.40, 0.55) * pump;
     outDot = ripple(cell, X, 0.35) > 0.5 ? vec4(dim, 0.85) : vec4(0.0);
