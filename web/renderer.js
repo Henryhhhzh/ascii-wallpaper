@@ -6,11 +6,6 @@ const ROWS_PER_SCREEN = 162 / 1.85;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
 const CHAR_ASPECT = 1.85;
-// each character is a 2x4 grid of dots for the liquid's lines, as in the first video
-const DOTS_X = 2;
-const DOTS_Y = 4;
-// marks a liquid cell, drawn from the dots rather than as a character
-const DOTS_GLYPH = 254;
 // Characters from darkest (sparse) to brightest (dense), as image-to-ASCII converters use.
 const GLYPHS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
 
@@ -84,17 +79,10 @@ function buildSurface() {
   const pixelsPerArt = height / ART_VIEW_HEIGHT;
   const coverSize = ART_PER_UV * pixelsPerArt;
   const coverOrigin = [(width - coverSize) / 2, (height - coverSize) / 2];
-  const cellH = Math.max(Math.ceil(height / ROWS_PER_SCREEN / DOTS_Y) * DOTS_Y, 8);
-  const cellW = Math.max(Math.round(cellH / CHAR_ASPECT / DOTS_X) * DOTS_X, 4);
+  const cellH = Math.max(Math.round(height / ROWS_PER_SCREEN), 8);
+  const cellW = Math.round(cellH / CHAR_ASPECT);
   const cols = Math.ceil(width / cellW);
   const rows = Math.ceil(height / cellH);
-  const dotPitch = [cellW / DOTS_X, cellH / DOTS_Y];
-
-  const dotTexture = createTexture(gl.NEAREST, gl.NEAREST);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, cols * DOTS_X, rows * DOTS_Y);
-  const dotTarget = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, dotTarget);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dotTexture, 0);
 
   const cellTexture = createTexture(gl.LINEAR_MIPMAP_LINEAR, gl.NEAREST);
   gl.texStorage2D(gl.TEXTURE_2D, 3, gl.RGBA8, cols, rows);
@@ -104,7 +92,7 @@ function buildSurface() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
   return {
-    width, height, cellW, cellH, cols, rows, cellTexture, cellTarget, dotPitch, dotTexture, dotTarget,
+    width, height, cellW, cellH, cols, rows, cellTexture, cellTarget,
     coverSize, coverOrigin,
     atlas: buildAtlas(cellW, cellH),
   };
@@ -122,7 +110,6 @@ function loadCover() {
   return texture;
 }
 
-const dotPass = createProgram(DOT_SHADER);
 const cellPass = createProgram(CELL_SHADER);
 const drawPass = createProgram(DRAW_SHADER);
 
@@ -192,8 +179,11 @@ function bindTexture(unit, texture, location) {
   gl.uniform1i(location, unit);
 }
 
-// the cover, the motion and the music, as both the dot and the cell passes need them
-function setSceneUniforms(uniforms, now) {
+function drawCells(now) {
+  const { program, uniforms } = cellPass;
+  gl.useProgram(program);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
+  gl.viewport(0, 0, surface.cols, surface.rows);
   bindTexture(0, cover, uniforms.uCover);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
   gl.uniform2f(uniforms.uScreen, surface.width, surface.height);
@@ -204,26 +194,11 @@ function setSceneUniforms(uniforms, now) {
   gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
   gl.uniform1f(uniforms.uEnergy, audio.energy);
   gl.uniform2fv(uniforms["uRipples[0]"], rippleUniform(audio.ripples, now));
-}
-
-function drawDots(now) {
-  const { program, uniforms } = dotPass;
-  gl.useProgram(program);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, surface.dotTarget);
-  gl.viewport(0, 0, surface.cols * DOTS_X, surface.rows * DOTS_Y);
-  setSceneUniforms(uniforms, now);
-  gl.uniform2f(uniforms.uDotPitch, surface.dotPitch[0], surface.dotPitch[1]);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-}
-
-function drawCells(now) {
-  const { program, uniforms } = cellPass;
-  gl.useProgram(program);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
-  gl.viewport(0, 0, surface.cols, surface.rows);
-  setSceneUniforms(uniforms, now);
   gl.uniform1f(uniforms.uRampLength, GLYPHS.length);
-  gl.uniform1f(uniforms.uDotsGlyph, DOTS_GLYPH);
+  gl.uniform1f(uniforms.uDashGlyph, GLYPHS.indexOf("-"));
+  gl.uniform1f(uniforms.uBackGlyph, GLYPHS.indexOf("\\"));
+  gl.uniform1f(uniforms.uBarGlyph, GLYPHS.indexOf("|"));
+  gl.uniform1f(uniforms.uForwardGlyph, GLYPHS.indexOf("/"));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindTexture(gl.TEXTURE_2D, surface.cellTexture);
   gl.generateMipmap(gl.TEXTURE_2D);
@@ -236,10 +211,7 @@ function drawScreen() {
   gl.viewport(0, 0, surface.width, surface.height);
   bindTexture(0, surface.cellTexture, uniforms.uCells);
   bindTexture(1, surface.atlas, uniforms.uAtlas);
-  bindTexture(2, surface.dotTexture, uniforms.uDots);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
-  gl.uniform2f(uniforms.uDotPitch, surface.dotPitch[0], surface.dotPitch[1]);
-  gl.uniform1f(uniforms.uDotsGlyph, DOTS_GLYPH);
   gl.uniform2f(uniforms.uCells2, surface.cols, surface.rows);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
   gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
@@ -252,7 +224,6 @@ function frame() {
   lastTime = now;
 
   audio = updateAudio(audio, now, dt);
-  drawDots(now);
   drawCells(now);
   drawScreen();
   requestAnimationFrame(frame);
