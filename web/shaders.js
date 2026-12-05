@@ -25,38 +25,81 @@ uniform float uRampLength;
 out vec4 outCell;
 
 // where the ball sits on the cover, as fractions of its width/height
-const vec2 BALL = vec2(0.536, 0.650);
-const float R = 0.114;
-// the cover's lines run down to the right along FLOW
-const vec2 FLOW = vec2(0.55, 0.835);
-const vec2 ACROSS = vec2(0.835, -0.55);
+const vec2 BALL_UV = vec2(0.536, 0.650);
+const float R_UV = 0.114;
+
+// The motion is the original video's code, unchanged, in its own "art" pixels (where the
+// ball is at (733, 730) with radius 90). Each cover point is mapped into that space, the
+// code works out how far the lines there are pushed sideways, and the cover is read from
+// that far away, so the picture's own lines move exactly the way the old ones did.
+const float TAU = 6.28318531;
+const float BEAT = 0.48;
+const float LOOP = 32.0 * BEAT;
+const float SPEED = 5100.0 / LOOP;
+const float VX = -343.0;
+const float VY = -600.0;
+const float K = 110.0;
+const vec2 BALL = vec2(733.0, 730.0);
+const float R = 90.0;
+const float ART_PER_UV = R / R_UV;
 
 float smooth01(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 
-// How far to shift the picture across the lines at this spot, which makes the printed
-// lines bend and ripple. Calm far away, churning in the wake below the ball, and never
-// moving the ball itself or the title text.
+float wiggle(float n, float flow) {
+  float h1 = fract(sin(n * 12.9898) * 43758.5453);
+  float h2 = fract(sin(n * 78.233) * 12543.371);
+  int pick = int(h2 * 6.0);
+  float lam = pick == 0 ? 68.0 : pick == 1 ? 75.0 : pick == 2 ? 85.0 : pick == 3 ? 100.0 : pick == 4 ? 102.0 : 150.0;
+  return sin(TAU * flow / lam + TAU * h1) + 0.45 * sin(TAU * flow / (lam * 0.5) + TAU * h2);
+}
+
+// sideways push (in art pixels) of the lines at this art-space point
+float push(float X, float Y, float t) {
+  float k = TAU * t / LOOP;
+  float w = (X - VX) / (Y - VY) + 0.035 * pow((Y - 300.0) / 1080.0, 2.0);
+  float wb = (BALL.x - VX) / (BALL.y - VY) + 0.035 * pow((BALL.y - 300.0) / 1080.0, 2.0);
+  wb = (floor(wb * K) + 0.5) / K;
+  vec2 ahead = normalize(BALL - vec2(VX, VY));
+  float along = (X - BALL.x) * ahead.x + (Y - BALL.y) * ahead.y;
+  float across = (X - BALL.x) * ahead.y - (Y - BALL.y) * ahead.x;
+  float r = length(vec2(along, across));
+
+  // the ball shoves the lines out of its way (the cover already shows the resting shape,
+  // so only the extra shove from each hit is added)
+  float reach = max(along < 0.0 ? r : length(vec2(across, along * 1.9)), R);
+  float clear = across * (1.0 - pow(R / reach, 2.0));
+  float p = (uKick - 1.0) * 1.28 * (clear - across);
+
+  // behind it the lines are stirred up, each wiggling to its own rhythm, feathered at the edges
+  float flow = along - SPEED * t;
+  float v = smooth01((along + 30.0) / 160.0) * smooth01((along * 0.45 + R * 0.7 - abs(across) + 120.0) / 320.0);
+  float lane = (w - wb) * K - 0.5;
+  float i = floor(lane);
+  float blend = smooth01(lane - i);
+  float marble = wiggle(i, flow) * (1.0 - blend) + wiggle(i + 1.0, flow) * blend;
+  p += uKick * 13.0 * v * marble * exp(-max(along - 250.0, 0.0) / 800.0);
+  // and the rest of the surface is never perfectly still: a slow swell bending all the lines
+  p += (1.0 - v) * (2.0 + 6.0 * smooth01((along * 0.45 + R * 0.7 - abs(across) + 400.0) / 500.0) * smooth01((along + 200.0) / 300.0))
+     * sin(X / 170.0 + Y / 240.0 - k * 2.0 + 0.5 * sin(Y / 90.0 - k));
+  p += (Y - VY) * 0.0012 * sin(1000.0 / (Y - VY) * 40.0 + X / 300.0 - 2.0 * k);
+  return p;
+}
+
 vec2 displacement(vec2 uv) {
-  vec2 fromBall = uv - BALL;
+  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
+  vec2 fromBall = uv - BALL_UV;
   float dist = length(fromBall);
-  float along = dot(uv, FLOW);
-  float across = dot(uv, ACROSS);
-
-  float still = smooth01((dist - R * 1.02) / 0.02) * smooth01((uv.y - 0.07) / 0.04);
-  float wake = smooth01((fromBall.y + 0.02) / 0.12) * exp(-max(dist - R, 0.0) / 0.3);
-  float amount = (0.0012 + 0.006 * wake * uKick) * still;
-
-  float wobble = 0.6 * sin(along * 38.0 - uTime * 1.6 + across * 9.0)
-               + 0.4 * sin(along * 21.0 + uTime * 1.1 - across * 14.0);
-  vec2 shift = ACROSS * amount * wobble;
+  // the ball itself stays solid
+  float still = smooth01((dist - R_UV * 1.0) / 0.012);
+  vec2 shift = vec2(push(art.x, art.y, uTime) / ART_PER_UV, 0.0);
 
   // shockwaves: rings that leave the ball on each hit and push the surface outward
   for (int i = 0; i < 4; i++) {
     float age = uRipples[i].x;
-    float ring = (dist - R - age * 0.35) / (0.025 + age * 0.03);
-    shift += normalize(fromBall + 1e-5) * uRipples[i].y * 0.012 * exp(-ring * ring) * exp(-age * 2.0) * still;
+    float ring = (dist - R_UV - age * 0.35) / (0.025 + age * 0.03);
+    shift += normalize(fromBall + 1e-5) * uRipples[i].y * 0.012 * exp(-ring * ring) * exp(-age * 2.0);
   }
-  return shift;
+  return shift * still;
 }
 
 vec3 coverAt(vec2 uv) {
