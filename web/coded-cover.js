@@ -373,11 +373,11 @@ vec3 metalAt(vec2 p) {
 }
 
 // the red line, straight from its start into the pool, widening and turning pink as it goes
-// (and carrying straight on out of the top of the square). Bright glints stream down it into
-// the pool, so it flows without moving: this many glints along it, each passing a point this
-// many times a loop.
-const float RED_GLINTS = 9.0;
-const float RED_GLINTS_PER_LOOP = 20.0;
+// (and carrying straight on out of the top of the square). Faint ripples of colour drift down
+// it into the pool, so it seems to flow without moving: two trains of them at different speeds,
+// overlapping irregularly, each passing a point a whole number of times a loop. RED_FLOW is
+// how strongly they tint it towards the pool's pink.
+const float RED_FLOW = 0.3;
 
 vec4 redLineAt(vec2 uv) {
   vec2 span = RED_END - RED_START;
@@ -385,10 +385,11 @@ vec4 redLineAt(vec2 uv) {
   float across = abs((uv.x - RED_START.x) * span.y - (uv.y - RED_START.y) * span.x) / length(span);
   float halfWidth = 0.5 * mix(RED_WIDTH_START, RED_WIDTH_END, max(t, 0.0));
   float coverage = smooth01((halfWidth - across) / 0.002) * smooth01((1.0 - t) * length(span) / 0.004);
-  float wave = RED_GLINTS * t - RED_GLINTS_PER_LOOP * uTime / LOOP;
-  float glint = pow(0.5 + 0.5 * sin(TAU * wave), 6.0) * (0.5 + 0.5 * hash21(vec2(floor(wave), 2.7)));
+  float flow = 0.5 * sin(TAU * (7.0 * t - 13.0 * uTime / LOOP))
+             + 0.5 * sin(TAU * (11.3 * t - 19.0 * uTime / LOOP) + 1.7);
   vec3 colour = mix(RED_COLOUR, RED_COLOUR_END, smooth01((t - 0.85) / 0.15));
-  return vec4(mix(colour * 0.85, vec3(1.0, 0.72, 0.78), 0.75 * glint), coverage);
+  colour = mix(colour, RED_COLOUR_END, RED_FLOW * (0.5 + 0.5 * flow)) * (0.92 + 0.08 * flow);
+  return vec4(colour, coverage);
 }
 
 ${SCENE.pool.shapes.map((shape, i) => glslPolygon(`poolShape${i}`, shape)).join("\n")}
