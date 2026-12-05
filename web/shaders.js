@@ -234,6 +234,38 @@ vec3 fieldAround(vec2 uv) {
   return sum / 8.0;
 }
 
+// The cover's red line, measured from it: it leaves the square at the top-left corner, heading
+// up and to the left at a steady angle. Above the square it carries straight on to the top
+// of the window.
+const vec2 RED_LINE_START = vec2(0.003, 0.0);
+const float RED_LINE_SLOPE = 0.825;
+const float RED_LINE_HALF_WIDTH = 0.007;
+const vec3 RED_LINE_COLOUR = vec3(0.90, 0.24, 0.25);
+
+float redLineAbove(vec2 uv) {
+  if (uv.y > 0.035) return 0.0;
+  float d = abs(uv.x - RED_LINE_START.x - RED_LINE_SLOPE * uv.y) / length(vec2(1.0, RED_LINE_SLOPE));
+  return smooth01((RED_LINE_HALF_WIDTH - d) / 0.003);
+}
+
+// The tail carries on past the bottom of the square as more of the cover's own tail: the
+// strip it runs through near the bottom is repeated along the tail's path (one repeat moves
+// the tail from where it is at 80% down the cover to where it leaves at the bottom).
+const vec2 TAIL_REPEAT = vec2(0.115, 0.2);
+
+vec3 background(vec2 uv) {
+  vec3 colour = fieldAround(uv);
+  vec2 frame = ballFrame(BALL + (uv - BALL_UV) * ART_PER_UV);
+  float tail = uv.y > 0.97 ? tailBand(frame) : 0.0;
+  if (tail > 0.01) {
+    float repeats = max(1.0, ceil((uv.y - 1.0) / TAIL_REPEAT.y));
+    colour = mix(colour, coverAt(uv - TAIL_REPEAT * repeats), tail);
+  }
+  float red = redLineAbove(uv);
+  vec3 redInk = RED_LINE_COLOUR * COVER_GAIN * (uPulse / 0.75) * (0.95 + 0.65 * uEnergy);
+  return mix(colour, redInk, red);
+}
+
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
@@ -241,7 +273,7 @@ void main() {
 
   // the whole cover square shows, its edges softened just slightly into the field
   float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
-  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(fieldAround(uv), coverAt(uv), inCover);
+  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
 
   // characters are picked from the brightness without the music's pump, so the music makes
   // them glow brighter (as before) rather than turning them all into dense '$'
