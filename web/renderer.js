@@ -4,7 +4,10 @@ const ZOOM_OUT = 1.39;
 const ART_VIEW_HEIGHT = 1080 * ZOOM_OUT;
 const ART_VIEW_TOP = 540 - ART_VIEW_HEIGHT / 2;
 const ART_CENTRE_X = 540;
-const ART_PX_PER_DOT = 5.8 * ZOOM_OUT;
+// Each character covers 2x4 dots. Sized from the reference video, where the ball is
+// about 20 characters wide and 7-8 rows tall (characters are narrow and tall).
+const DOT_W_ART = 6.1;
+const DOT_H_ART = 8.0;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.
@@ -131,15 +134,16 @@ function buildSurface() {
   canvas.height = height;
 
   const artPerPixel = ART_VIEW_HEIGHT / height;
-  const pitch = Math.max(Math.round(ART_PX_PER_DOT / artPerPixel), 3);
-  const artPerDot = pitch * artPerPixel;
-  const cellW = pitch * DOTS_X;
-  const cellH = pitch * DOTS_Y;
+  const pitchX = Math.max(Math.round(DOT_W_ART / artPerPixel), 2);
+  const pitchY = Math.max(Math.round(DOT_H_ART / artPerPixel), 2);
+  const artPerDot = [pitchX * artPerPixel, pitchY * artPerPixel];
+  const cellW = pitchX * DOTS_X;
+  const cellH = pitchY * DOTS_Y;
   const cols = Math.ceil(width / cellW);
   const rows = Math.ceil(height / cellH);
   const dotCols = cols * DOTS_X;
   const dotRows = rows * DOTS_Y;
-  const origin = [ART_CENTRE_X - (dotCols * artPerDot) / 2, ART_VIEW_TOP];
+  const origin = [ART_CENTRE_X - (dotCols * artPerDot[0]) / 2, ART_VIEW_TOP];
 
   const dotTexture = createTexture(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
   gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGBA8, dotCols, dotRows);
@@ -148,7 +152,7 @@ function buildSurface() {
 
   const atlas = buildAtlas(cellW, cellH);
   return {
-    width, height, pitch, artPerDot, cellW, cellH, cols, rows, dotCols, dotRows, origin,
+    width, height, pitchX, pitchY, artPerDot, cellW, cellH, cols, rows, dotCols, dotRows, origin,
     dotTexture, dotTarget: createTarget(dotTexture),
     cellTexture, cellTarget: createTarget(cellTexture),
     atlas: atlas.texture,
@@ -193,7 +197,7 @@ function drawDots(time, now) {
   gl.viewport(0, 0, surface.dotCols, surface.dotRows);
   gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
   gl.uniform2f(uniforms.uOrigin, surface.origin[0], surface.origin[1]);
-  gl.uniform1f(uniforms.uArtPerDot, surface.artPerDot);
+  gl.uniform2f(uniforms.uArtPerDot, surface.artPerDot[0], surface.artPerDot[1]);
   gl.uniform1f(uniforms.uTime, time);
   gl.uniform1f(uniforms.uKick, kickFrom(audio));
   gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
@@ -227,7 +231,7 @@ function drawScreen() {
   bindTexture(2, surface.dotTexture, uniforms.uDotTex);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
   gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
-  gl.uniform1f(uniforms.uDotPitch, surface.pitch);
+  gl.uniform2f(uniforms.uDotPitch, surface.pitchX, surface.pitchY);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
   gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
   gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -11,7 +11,7 @@ precision highp float;
 
 uniform vec2 uDots;
 uniform vec2 uOrigin;
-uniform float uArtPerDot;
+uniform vec2 uArtPerDot;
 uniform float uTime;
 uniform float uKick;
 uniform float uPulse;
@@ -28,19 +28,16 @@ const float SPEED = 5100.0 / LOOP;
 // Lines converge very gently on a vanishing point far above the frame.
 const float VX = -1717.0;
 const float VY = -2500.0;
-const float K = 160.0;
-const float BOW = 0.0244;
+const float K = 190.0;
+const float BOW = 0.0205;
 const vec2 BALL = vec2(583.0, 670.0);
 const float R = 125.0;
-// The red line runs in from the top-left corner and hits the ball just left of centre
-// (this many lines over from the ball's own line).
-const float RED_OFFSET = 1.0;
 
 const vec3 RIDGE_DARK = vec3(0.42, 0.16, 0.68);
 const vec3 RIDGE_LIGHT = vec3(0.84, 0.58, 1.00);
 const vec3 HAZE = vec3(0.30, 0.12, 0.42);
 const vec3 PURPLE = vec3(0.50, 0.28, 0.72);
-const vec3 RED = vec3(1.00, 0.13, 0.22);
+const vec3 RED = vec3(0.95, 0.15, 0.15);
 const vec3 PINK = vec3(1.00, 0.36, 0.62);
 const vec3 ORANGE = vec3(1.00, 0.52, 0.14);
 const vec3 YELLOW = vec3(1.00, 0.84, 0.30);
@@ -94,25 +91,22 @@ Field field(float X, float Y, float t) {
   float ph = fract(sin(floor((w - wb) * K) * 45.164) * 24634.6345);
   float sheen = 1.0 + 0.22 * sin(TAU * (along - SPEED * t) / 85.0 + TAU * ph) * smooth01(along / 100.0);
 
-  w += 0.00083 * sin(s * 40.0 + X / 300.0 - 2.0 * k);
+  w += 0.0007 * sin(s * 40.0 + X / 300.0 - 2.0 * k);
   return Field(w, wb, behind, sheen, along);
 }
 
-// chrome: a grey sky above the horizon, a dark horizon band, the purple field reflected below,
-// a big soft highlight up on the left and a smaller one on the right
+// (from the reference video) smooth dark grey metal, lit from up on the left,
+// two soft highlights, chrome reflection of the field
 vec3 ballColour(vec2 b) {
   vec3 n = vec3(b.x, -b.y, sqrt(max(1.0 - dot(b, b), 0.0)));
-  float up = reflect(vec3(0.0, 0.0, -1.0), n).y;
-  vec3 sky = mix(vec3(0.32), vec3(0.72), smooth01(up * 1.5));
-  vec3 ground = mix(vec3(0.08, 0.05, 0.11), PURPLE * 0.9, smooth01(-up * 1.3));
-  vec3 env = (up > 0.0 ? sky : ground) * (1.0 - 0.75 * exp(-pow(up / 0.09, 2.0)));
-  float keyLight = exp(-pow(length(n.xy - vec2(-0.35, 0.45)) / 0.22, 2.0));
-  float sideLight = 0.8 * exp(-pow(length(n.xy - vec2(0.30, 0.45)) / 0.12, 2.0));
-  return env + vec3(1.0) * (keyLight + sideLight);
+  vec3 lightDir = normalize(vec3(-0.55, 0.6, 0.55));
+  float diffuse = max(dot(n, lightDir), 0.0);
+  float keyLight = exp(-pow(length(n.xy - vec2(-0.28, 0.36)) / 0.38, 2.0));
+  float rimLight = 0.35 * exp(-pow(length(n.xy - vec2(0.50, -0.55)) / 0.20, 2.0));
+  vec3 reflected = reflect(vec3(0.0, 0.0, -1.0), n);
+  vec3 chrome = reflected.y > 0.0 ? vec3(0.09, 0.08, 0.11) * (1.0 - reflected.y) : PURPLE * 0.5 * (0.3 - reflected.y);
+  return vec3(0.26) * (0.3 + 0.7 * diffuse) + chrome * 0.6 + vec3(0.9) * (keyLight + rimLight);
 }
-
-// The ball sits sunk into the surface: below this curve the field's lines wrap over it.
-float lipAt(float x) { return 0.55 - 0.45 * x * x; }
 
 // Shockwaves: on each audio hit a ring leaves the ball and travels out across the field,
 // shoving the lines aside and lighting them up as it passes.
@@ -129,8 +123,8 @@ float shockwave(float dist) {
 
 void main() {
   ivec2 cell = ivec2(int(gl_FragCoord.x), int(uDots.y - 1.0 - floor(gl_FragCoord.y)));
-  float X = uOrigin.x + (float(cell.x) + 0.5) * uArtPerDot;
-  float Y = uOrigin.y + (float(cell.y) + 0.5) * uArtPerDot;
+  float X = uOrigin.x + (float(cell.x) + 0.5) * uArtPerDot.x;
+  float Y = uOrigin.y + (float(cell.y) + 0.5) * uArtPerDot.y;
 
   float wave = shockwave(length(vec2(X - BALL.x, (Y - BALL.y) * 1.6)));
   Field F = field(X, Y, uTime);
@@ -152,16 +146,12 @@ void main() {
   col += vec3(1.0, 0.85, 1.0) * 0.22 * gloss;
   col = mix(col, HAZE, haze * 0.7) * line * dome * F.sheen;
 
-  // the one red line, from the top-left corner into the ball, pooling pink against it
-  float redLane = F.wb - RED_OFFSET / K;
-  float ballDist = length(vec2(X, Y) - BALL) - R;
-  float redWidth = 1.2 + 1.8 * exp(-max(ballDist, 0.0) / 50.0);
-  float mine = smooth01((redWidth - abs(F.w - redLane) * K) / 0.15);
-  float above = smooth01((-F.along - R * 0.8) / 30.0);
+  // (from the reference video) the one red line: the ball's own line, running down into it
+  float mine = smooth01((0.40 - abs(F.w - F.wb) * K) / 0.08);
+  float above = Y < BALL.y ? 1.0 : 0.0;
+  line = max(line, mine * above * dome);
   mine *= above;
-  line = max(line, mine);
-  vec3 red = mix(RED, PINK, exp(-max(ballDist, 0.0) / 120.0));
-  col = col * (1.0 - mine) + red * (mine * clamp(uPulse * 1.15, 0.85, 2.0));
+  col = col * (1.0 - mine) + RED * (mine * dome * uPulse * 1.3);
 
   // the molten channel the ball leaves behind: pink, then orange, then yellow
   float torn = F.behind * dome;
@@ -174,24 +164,16 @@ void main() {
   col *= 0.95 + 0.4 * uEnergy;
   col += vec3(1.0, 0.7, 0.95) * min(wave, 1.2) * line * dome * 0.9;
 
+  // (from the reference video) a dark gap where the lines part around the ball
+  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0);
+  line *= gap;
+  col *= gap;
+
   vec2 b = (vec2(X, Y) - BALL) / R;
-  bool inBall = dot(b, b) < 1.0;
-  if (inBall && b.y < lipAt(b.x)) {
+  if (dot(b, b) < 1.0) {
     outDot = vec4(clamp(ballColour(b) * (0.95 + 0.5 * uEnergy), 0.0, 1.0), 0.5);
     return;
   }
-  if (inBall) {
-    // the liquid lip: lines curving up around the front of the ball
-    float lipF = fract((b.y + 0.45 * b.x * b.x) * 5.0 - 0.15 * uTime);
-    float lipLine = smooth01((0.30 - abs(lipF - 0.5)) / 0.07);
-    vec3 lipCol = mix(RIDGE_DARK, RIDGE_LIGHT, lipLine) * (0.95 + 0.65 * uEnergy);
-    outDot = lipLine > 0.45 ? vec4(clamp(lipCol, 0.0, 1.0), 1.0) : vec4(0.0);
-    return;
-  }
-
-  float gap = smooth01((ballDist - 2.0) / 8.0);
-  line *= gap;
-  col *= gap;
 
   // alpha 1 = this dot is on a line; alpha 0 = gap (rgb holds a faint colour for the '.' fill,
   // stored at 1/4 strength so it barely feeds the bloom)
@@ -260,7 +242,7 @@ uniform sampler2D uAtlas;
 uniform sampler2D uDotTex;
 uniform vec2 uCellSize;
 uniform vec2 uDots;
-uniform float uDotPitch;
+uniform vec2 uDotPitch;
 uniform float uGlyphCount;
 uniform float uBloom;
 
