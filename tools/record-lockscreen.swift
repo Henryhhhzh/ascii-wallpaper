@@ -13,6 +13,10 @@ let PIXEL_W = 3840
 let PIXEL_H = 2160
 let FPS = 240
 let BITRATE = 40_000_000
+// The lock screen resumes an aerial where it last stopped, assuming Apple's ~6 minute
+// length; a shorter video freezes when it resumes past its end. So the loop is repeated
+// until the video is at least this long.
+let MIN_SECONDS = 361.0
 
 let args = CommandLine.arguments
 let webDir = URL(fileURLWithPath: args[1]).standardizedFileURL
@@ -67,9 +71,31 @@ func preview(loop: Double) {
   next(0)
 }
 
-func record(loop: Double) {
+// copies the one-loop video end to end until it's at least MIN_SECONDS long (no re-encoding)
+func repeatLoop(from loopURL: URL) {
+  let loopAsset = AVURLAsset(url: loopURL)
+  let track = loopAsset.tracks(withMediaType: .video)[0]
+  let range = CMTimeRange(start: .zero, duration: loopAsset.duration)
+  let composition = AVMutableComposition()
+  let videoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
+  let repeats = Int((MIN_SECONDS / CMTimeGetSeconds(loopAsset.duration)).rounded(.up))
+  for _ in 0..<repeats { try! videoTrack.insertTimeRange(range, of: track, at: composition.duration) }
   try? FileManager.default.removeItem(at: outURL)
-  let writer = try! AVAssetWriter(outputURL: outURL, fileType: .mov)
+  let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough)!
+  export.outputURL = outURL
+  export.outputFileType = .mov
+  export.exportAsynchronously {
+    if export.status != .completed { fatalError("export failed: \(String(describing: export.error))") }
+    try? FileManager.default.removeItem(at: loopURL)
+    print("wrote \(repeats) loops to \(outURL.path)")
+    exit(0)
+  }
+}
+
+func record(loop: Double) {
+  let loopURL = outURL.deletingLastPathComponent().appendingPathComponent("one-loop.mov")
+  try? FileManager.default.removeItem(at: loopURL)
+  let writer = try! AVAssetWriter(outputURL: loopURL, fileType: .mov)
   let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
     AVVideoCodecKey: AVVideoCodecType.hevc,
     AVVideoWidthKey: pixelW,
@@ -99,7 +125,7 @@ func record(loop: Double) {
   func next(_ i: Int) {
     if i == frameCount {
       input.markAsFinished()
-      writer.finishWriting { print("wrote \(frameCount) frames to \(outURL.path)"); exit(0) }
+      writer.finishWriting { DispatchQueue.main.async { repeatLoop(from: loopURL) } }
       return
     }
     render(at: loop * Double(i) / Double(frameCount)) { image in
