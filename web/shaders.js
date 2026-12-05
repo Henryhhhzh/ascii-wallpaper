@@ -3,12 +3,9 @@ in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
 `;
 
-// Pass 1: one invocation per character cell. Works like an image-to-ASCII converter run on
-// every frame: read the scene's colour at the cell's centre, pick a character by brightness
-// from a long ramp, and keep the colour for it. Reading one point (not an average) is what
-// lets the fine stripes break up into contrasty, noisy characters. The scene is the real
-// cover around the ball, blended out into the original video's field everywhere else.
-const CELL_SHADER = `#version 300 es
+// The scene, shared by the two passes below: the real cover in the middle, animated by the
+// original video's motion, blended out into the original video's field everywhere else.
+const SCENE_UNIFORMS = `#version 300 es
 precision highp float;
 
 uniform sampler2D uCover;
@@ -21,14 +18,10 @@ uniform float uKick;
 uniform float uPulse;
 uniform float uEnergy;
 uniform vec2 uRipples[4];
-uniform float uRampLength;
-uniform float uDashGlyph;
-uniform float uBackGlyph;
-uniform float uBarGlyph;
-uniform float uForwardGlyph;
 
-out vec4 outCell;
+`;
 
+const SCENE = `
 // where the ball sits on the cover, as fractions of its width/height
 const vec2 BALL_UV = vec2(0.536, 0.650);
 const float R_UV = 0.114;
@@ -294,55 +287,6 @@ vec3 background(vec2 uv) {
   return mix(colour, redInk, red);
 }
 
-// Which way the current's lines run at a point, as a screen direction (y down), with how
-// clearly they run one way (1 = clean parallel lines, 0 = no direction).
-//
-// Inside the cover the stripes are about one character apart, too fine to show as separate
-// lines by brightness alone, so instead each liquid character is a stroke along the stripes
-// and neighbouring strokes join into lines. The direction is found from the cover's
-// brightness gradients (stripes run across them), taken where the liquid's motion has moved
-// them, so the lines bend and wiggle with it.
-float coverLuma(vec2 rest) { return dot(withoutTitles(rest), vec3(0.299, 0.587, 0.114)); }
-
-vec3 coverStripes(vec2 uv) {
-  const float E = 0.0016;
-  vec2 rest = uv - displacement(uv);
-  vec2 restX = uv + vec2(E, 0.0) - displacement(uv + vec2(E, 0.0));
-  vec2 restY = uv + vec2(0.0, E) - displacement(uv + vec2(0.0, E));
-  mat2 toRest = mat2((restX - rest) / E, (restY - rest) / E);
-
-  mat2 tensor = mat2(0.0);
-  for (int i = 0; i < 3; i++) {
-    vec2 p = rest + (i == 1 ? vec2(0.002, 0.0) : i == 2 ? vec2(0.0, 0.002) : vec2(0.0));
-    vec2 g = vec2(coverLuma(p + vec2(E, 0.0)) - coverLuma(p - vec2(E, 0.0)),
-                  coverLuma(p + vec2(0.0, E)) - coverLuma(p - vec2(0.0, E)));
-    tensor += mat2(g.x * g.x, g.x * g.y, g.x * g.y, g.y * g.y);
-  }
-  tensor = transpose(toRest) * tensor * toRest;
-  float a = tensor[0][0], b = tensor[0][1], c = tensor[1][1];
-  float spread = sqrt((a - c) * (a - c) + 4.0 * b * b);
-  float across = 0.5 * atan(2.0 * b, a - c);
-  return vec3(-sin(across), cos(across), spread / (a + c + 1e-9));
-}
-
-vec3 fieldStripes(vec2 uv) {
-  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
-  float w = fieldW(art.x, art.y);
-  vec2 g = vec2(fieldW(art.x + 1.0, art.y) - w, fieldW(art.x, art.y + 1.0) - w);
-  return vec3(normalize(vec2(-g.y, g.x) + 1e-9), 1.0);
-}
-
-// the stroke character that best follows a direction: '-' flat, '\\' and '/' along the
-// diagonals of a character cell, '|' upright
-float strokeGlyph(vec2 dir) {
-  float angle = degrees(atan(dir.y * uCellSize.x, dir.x * uCellSize.y));
-  angle = mod(angle, 180.0);
-  return angle < 22.5 || angle >= 157.5 ? uDashGlyph
-       : angle < 67.5 ? uBackGlyph
-       : angle < 112.5 ? uBarGlyph
-       : uForwardGlyph;
-}
-
 // the liquid, as opposed to the dark sky or the red/pink/yellow parts (the ball is checked
 // separately)
 bool isLiquid(vec3 colour) {
@@ -351,6 +295,100 @@ bool isLiquid(vec3 colour) {
   return peak / COVER_GAIN > 0.16 && hue.r - hue.b < 0.3;
 }
 
+// The liquid's hot parts (red line, pink pool, molten tail) and the dark sky aren't liquid lines
+bool isHot(vec3 colour) {
+  float peak = max(colour.r, max(colour.g, colour.b));
+  vec3 hue = colour / max(peak, 1e-3);
+  return peak / COVER_GAIN > 0.16 && hue.r - hue.b > 0.3;
+}
+
+// the cover's colour at a point, blurred enough that its fine stripes don't show: its tint
+// and lighting, as the colour for the liquid's lines
+vec3 coverTint(vec2 uv) {
+  return textureLod(uCover, uv - displacement(uv), 3.0).rgb * COVER_GAIN;
+}
+`;
+
+// Pass 1: the liquid's lines as dots, exactly like the first video: every character is a
+// 2x4 grid of dots, and a dot is on wherever it lands on one of the video's lines (which
+// carry all of its motion). Inside the cover the lines take the cover's colours; outside,
+// the field's. Each dot also stores which way its line runs, so it can be drawn as streaks.
+const DOT_SHADER = SCENE_UNIFORMS + `
+uniform vec2 uDotPitch;
+
+out vec4 outDot;
+` + SCENE + `
+// Which line a point is on (each whole step is one line). Outside the cover these are the
+// video's own lines, converging on its vanishing point. Inside, they're evenly spaced and
+// parallel like the cover's stripes, running the same way, and moved by all the same motion.
+const float COVER_LINE_SPACING = 9.5;
+
+float lineNumber(vec2 art, bool inCover) {
+  if (!inCover) return fieldW(art.x, art.y) * K;
+  vec2 ahead = normalize(BALL - vec2(VX, VY));
+  vec2 across = vec2(ahead.y, -ahead.x);
+  return dot(vec2(art.x + push(art.x, art.y, uTime, 1.0), art.y), across) / COVER_LINE_SPACING;
+}
+
+void main() {
+  vec2 px = gl_FragCoord.xy * uDotPitch;
+  vec2 uv = (vec2(px.x, uScreen.y - px.y) - uCoverOrigin) / uCoverSize;
+  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
+  float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
+  bool coverLines = inCover > 0.5;
+
+  float n = lineNumber(art, coverLines);
+  float f = fract(n);
+  float line = smooth01((0.30 - abs(f - 0.5)) / 0.07);
+  if (line <= 0.45) {
+    outDot = vec4(0.0);
+    return;
+  }
+
+  // which way the line runs here (as an angle from upright), from how w changes nearby
+  vec2 change = vec2(lineNumber(art + vec2(1.0, 0.0), coverLines) - n, lineNumber(art + vec2(0.0, 1.0), coverLines) - n);
+  float lean = atan(-change.y, change.x);
+  // where the lines crowd closer than about three dots apart the dots can't draw them cleanly
+  // (they'd make ring-shaped interference patterns), so they fade out there
+  float artPerDot = uDotPitch.x * ART_PER_UV / uCoverSize;
+  float dotsApart = 1.0 / (length(change) * artPerDot);
+  float clean = smooth01((dotsApart - 2.4) / 1.0);
+  lean = lean > 1.5708 ? lean - 3.14159 : (lean < -1.5708 ? lean + 3.14159 : lean);
+
+  vec3 colour = fieldAt(art.x, art.y) / max(line, 0.4);
+  if (coverLines) {
+    // each line a raised glossy ridge, like the video's, in the cover's colour
+    vec3 tint = coverTint(uv) * 1.8;
+    float q = clamp((f - 0.5) / 0.30, -1.0, 1.0);
+    float ridge = sqrt(1.0 - q * q);
+    float gloss = exp(-pow((q + 0.35) / 0.18, 2.0));
+    vec3 coverLine = tint * (0.35 + 0.85 * ridge) + vec3(1.0, 0.92, 1.0) * 0.3 * gloss * max(tint.b, tint.r);
+    coverLine *= 0.95 + 0.65 * uEnergy;
+    coverLine += vec3(1.0, 0.7, 0.95) * min(shockwave(art.x, art.y), 1.2) * 0.9;
+    colour = coverLine;
+  }
+
+  // as in the video: a faint shimmer sliding off behind the ball along the lines
+  vec2 frame = ballFrame(art);
+  float phase = fract(sin(floor(n) * 45.164) * 24634.6345);
+  colour *= 1.0 + 0.22 * sin(TAU * (frame.x - SPEED * uTime) / 85.0 + TAU * phase) * smooth01(frame.x / 100.0);
+
+  colour *= clean;
+  float peak = max(colour.r, max(colour.g, colour.b));
+  outDot = vec4(colour / max(peak, 1.0), 0.9 + 0.1 * (lean / 3.14159 + 0.5));
+}
+`;
+
+// Pass 2: one invocation per character cell. The ball, the red line, pink pool, molten tail
+// and the dark sky work like an image-to-ASCII converter: read the colour at the cell's
+// centre, pick a character by brightness from a long ramp, keep the colour. Cells of liquid
+// are marked to be drawn from the dots instead.
+const CELL_SHADER = SCENE_UNIFORMS + `
+uniform float uRampLength;
+uniform float uDotsGlyph;
+
+out vec4 outCell;
+` + SCENE + `
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
@@ -359,50 +397,72 @@ void main() {
   // the whole cover square shows, its edges softened just slightly into the field
   float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
   vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
+  float pump = 0.95 + 0.65 * uEnergy;
+  float peak = max(colour.r, max(colour.g, colour.b));
+
+  // liquid (judged on the blurred cover, so its dark stripes don't count as sky) becomes dots
+  vec3 judged = inCover > 0.5 ? coverTint(uv) : colour / pump;
+  if (isLiquid(judged) && !isHot(colour / pump) && !(inCover > 0.5 && isMetal(uv))) {
+    // stored dimmed: only the glow reads this colour, and dots cover about half the cell
+    outCell = vec4(colour / max(peak, 1.0) * 0.45, uDotsGlyph / 255.0);
+    return;
+  }
 
   // characters are picked from the brightness without the music's pump, so the music makes
   // them glow brighter (as before) rather than turning them all into dense '$'
-  float pump = 0.95 + 0.65 * uEnergy;
   float lum = clamp((dot(colour, vec3(0.299, 0.587, 0.114)) / (COVER_GAIN * pump) - 0.1) * 1.6, 0.0, 1.0);
   float glyph = min(floor(lum * uRampLength), uRampLength - 1.0);
-
-  // the current's lines: liquid characters become strokes along them
-  if (isLiquid(colour / pump) && !(inCover > 0.5 && isMetal(uv))) {
-    vec3 stripes = inCover > 0.5 ? coverStripes(uv) : fieldStripes(uv);
-    if (stripes.z > 0.25) glyph = strokeGlyph(stripes.xy);
-  }
-
   // when the music pushes a colour past full brightness, scale it back as a whole so it keeps
   // its hue instead of clipping to white
-  float peak = max(colour.r, max(colour.g, colour.b));
   outCell = vec4(colour / max(peak, 1.0), glyph / 255.0);
 }
 `;
 
-// Pass 2: per screen pixel. Stamps each cell's character from the font atlas in its colour.
+// Pass 3: per screen pixel. Stamps each cell's character from the font atlas in its colour.
 const DRAW_SHADER = `#version 300 es
 precision highp float;
 
 uniform sampler2D uCells;
 uniform sampler2D uAtlas;
+uniform sampler2D uDots;
 uniform vec2 uCellSize;
 uniform vec2 uCells2;
+uniform vec2 uDotPitch;
 uniform float uGlyphCount;
+uniform float uDotsGlyph;
 uniform float uBloom;
 
 out vec4 outColor;
+
+// As in the first video: every line is a bundle of thin parallel streaks, one per dot column,
+// slanted the way the line runs, filling exactly the dots that are on.
+float streaks(vec4 lineDot) {
+  if (lineDot.a < 0.875) return 0.0;
+  float lean = ((lineDot.a - 0.9) / 0.1 - 0.5) * 3.14159;
+  // snapped to a few fixed slants, like a font's | \\ / strokes, so churned water reads chunky
+  float slope = clamp(floor(tan(lean) / 0.35 + 0.5) * 0.35, -1.05, 1.05);
+  float u = gl_FragCoord.x + slope * gl_FragCoord.y;
+  float across = abs(fract(u / uDotPitch.x) - 0.5) * uDotPitch.x / sqrt(1.0 + slope * slope);
+  return clamp(1.1 - across, 0.0, 1.0);
+}
 
 void main() {
   vec2 p = gl_FragCoord.xy / uCellSize;
   vec4 cell = texelFetch(uCells, ivec2(p), 0);
   float glyph = floor(cell.a * 255.0 + 0.5);
   vec2 local = fract(p);
-  float ink = texture(uAtlas, vec2((glyph + local.x) / uGlyphCount, local.y)).a;
+  vec3 ink3;
+  if (glyph == uDotsGlyph) {
+    vec4 lineDot = texelFetch(uDots, ivec2(gl_FragCoord.xy / uDotPitch), 0);
+    ink3 = lineDot.rgb * streaks(lineDot);
+  } else {
+    ink3 = cell.rgb * texture(uAtlas, vec2((glyph + local.x) / uGlyphCount, local.y)).a;
+  }
   // soft glow from a blurred (mipmapped) copy of the cells, pumped by the music as before.
   // Each cell's alpha is its place on the brightness ramp, so it says how much ink it has:
   // sparse and empty cells barely glow, just like the dark gaps between the old lines.
   vec4 blurred = textureLod(uCells, p / uCells2, 1.2);
-  vec3 glow = blurred.rgb * blurred.a * 255.0 / (uGlyphCount - 1.0);
-  outColor = vec4(cell.rgb * ink + glow * uBloom, 1.0);
+  vec3 glow = blurred.rgb * min(blurred.a * 255.0 / (uGlyphCount - 1.0), 1.0);
+  outColor = vec4(ink3 + glow * uBloom, 1.0);
 }
 `;
