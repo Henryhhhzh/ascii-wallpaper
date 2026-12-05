@@ -126,7 +126,7 @@ gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STAT
 gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-const cover = loadCover();
+const cover = IS_CODED ? null : loadCover();
 // The album's titles, drawn as real text so they stay readable, at exactly the position and
 // size they have on the cover (measured from it, as fractions of the square): a wide,
 // extended bold face in the cover's yellow.
@@ -142,6 +142,7 @@ const labelCanvas = document.getElementById("labels");
 function drawLabels() {
   labelCanvas.width = surface.width;
   labelCanvas.height = surface.height;
+  if (!SCENE.titles) return;
   const ctx = labelCanvas.getContext("2d");
   const size = surface.coverSize;
   const [x0, y0] = surface.coverOrigin;

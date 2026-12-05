@@ -26,9 +26,14 @@ uniform float uRampLength;
 
 out vec4 outCell;
 
-// where the ball sits on the cover, as fractions of its width/height
-const vec2 BALL_UV = vec2(0.536, 0.650);
-const float R_UV = 0.114;
+const bool CODED = ${IS_CODED};
+const float OUTSIDE_BRIGHTNESS = ${glslFloat(SCENE.outsideBrightness)};
+// how far beyond the square (in squares) the scene takes to dim to that brightness
+const float OUTSIDE_FADE = 0.3;
+
+// where the ball sits on the cover, as fractions of its width/height (the photo's are fixed)
+const vec2 BALL_UV = ${IS_CODED ? glslVec2(SCENE.ball.centre) : "vec2(0.536, 0.650)"};
+const float R_UV = ${IS_CODED ? glslFloat(SCENE.ball.radius) : "0.114"};
 
 // The motion is the original video's code, unchanged, in its own "art" pixels (where the
 // ball is at (733, 730) with radius 90). Each cover point is mapped into that space, the
@@ -125,16 +130,6 @@ float tailBand(vec2 frame) {
   return smooth01((frame.x - 60.0) / 60.0) * smooth01((90.0 - abs(frame.y)) / 40.0);
 }
 
-// Whether this spot of the cover is the ball's own metal, rather than the liquid lapped over
-// its lower edge. Told apart by colour: the metal is grey and not too dark, the liquid lilac
-// or black.
-bool isMetal(vec2 uv) {
-  vec3 here = textureLod(uCover, uv, 0.0).rgb;
-  return length(uv - BALL_UV) < R_UV
-      && max(here.r, max(here.g, here.b)) - min(here.r, min(here.g, here.b)) < 0.1
-      && dot(here, vec3(0.333)) > 0.1;
-}
-
 // smooth random bumps (value noise), -1 to 1, about one bump per unit
 float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float valueNoise(vec2 p) {
@@ -144,6 +139,19 @@ float valueNoise(vec2 p) {
   float bottom = mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x);
   float top = mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x);
   return mix(bottom, top, f.y) * 2.0 - 1.0;
+}
+
+${CODED_COVER}
+
+// Whether this spot of the cover is the ball's own metal, rather than the liquid lapped over
+// its lower edge. Told apart by colour: the metal is grey and not too dark, the liquid lilac
+// or black.
+bool isMetal(vec2 uv) {
+  if (CODED) return codedIsMetal(uv);
+  vec3 here = textureLod(uCover, uv, 0.0).rgb;
+  return length(uv - BALL_UV) < R_UV
+      && max(here.r, max(here.g, here.b)) - min(here.r, min(here.g, here.b)) < 0.1
+      && dot(here, vec3(0.333)) > 0.1;
 }
 
 // A slow, irregular drift so the liquid is never moving in one regular wave: two layers of
@@ -201,7 +209,8 @@ vec3 withoutTitles(vec2 uv) {
 }
 
 vec3 coverAt(vec2 uv) {
-  vec3 c = withoutTitles(uv - displacement(uv)) * COVER_GAIN;
+  vec2 rest = uv - displacement(uv);
+  vec3 c = (CODED ? codedCoverAt(rest) : withoutTitles(rest)) * COVER_GAIN;
   // as before: the red line, pink pool and molten trail flash with each hit (brightness
   // follows the pulse, which rests at 0.75), the ball pumps a little, the liquid more, and
   // shockwaves flare pink-white across the lines as they pass
@@ -364,7 +373,9 @@ void main() {
 
   // the whole cover square shows, its edges softened just slightly into the field
   float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
-  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
+  float outside = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
+  vec3 colour = CODED ? coverAt(uv) * mix(1.0, OUTSIDE_BRIGHTNESS, smooth01(outside / OUTSIDE_FADE))
+              : inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
 
   // characters are picked from the brightness without the music's pump, so the music makes
   // them glow brighter (as before) rather than turning them all into dense '$'

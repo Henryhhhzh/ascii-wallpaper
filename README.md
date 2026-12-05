@@ -2,7 +2,7 @@
 
 A live macOS wallpaper that turns the *Currents* album cover into animated, colourful ASCII art that reacts to whatever your Mac is playing. It also comes with a slow, silent version for the lock screen and screen saver.
 
-A fan project. It's not affiliated with Tame Impala, and the album artwork is **not** included (see [Adding the cover](#adding-the-cover)).
+A fan project. It's not affiliated with Tame Impala. The album artwork is **not** included: by default the cover is re-drawn in code, from shapes and colours measured from it (see [Customising](#customising)).
 
 ## What it does
 
@@ -35,16 +35,19 @@ All the motion is maths in `web/shaders.js`. The liquid is a set of curved lines
 Requires macOS 14.2+ on Apple silicon and the Xcode command-line tools.
 
 ```sh
-tools/make-cover.sh path/to/your/cover.jpg   # once, see below
 ./build.sh
 open "build/ASCII Wallpaper.app"
 ```
 
 The first time, macOS asks to let it record system audio. Allow it; that's how it hears your music. A `◍` icon in the menu bar lets you quit.
 
-## Adding the cover
+## Customising
 
-The artwork isn't in this repo. Use your own copy of the cover, as a square JPEG:
+Everything about the coded cover is in `web/config.js`: the stripes' angle, density and colours, the ball's size, position and shine, the red line, the tail's path and colours, how wild the marbling is, and how much the scene dims away from the square. Save the file and the wallpaper reloads within a second.
+
+## Using the real cover instead
+
+Set `cover: "photo"` in `web/config.js` to animate the actual artwork instead. It isn't in this repo, so use your own copy, as a square JPEG:
 
 ```sh
 tools/make-cover.sh path/to/cover.jpg
@@ -84,7 +87,9 @@ The recorder handles all of this. Credit to [ToyChak/custom-aerial](https://gith
 |---|---|
 | `Sources/main.swift` | wallpaper windows, power and visibility checks, sending audio levels to the page |
 | `Sources/AudioMeter.swift` | system audio via a Core Audio process tap |
-| `web/shaders.js` | all the drawing and motion (GLSL) |
+| `web/config.js` | the settings: coded or photo cover, and every shape and colour of the coded one |
+| `web/coded-cover.js` | draws the cover in code (GLSL) from those settings |
+| `web/shaders.js` | the motion, lighting and ASCII conversion (GLSL) |
 | `web/renderer.js` | WebGL setup, the frame loop, titles, lock-screen mode |
 | `web/audio.js` | turns loudness into kicks, pulses and shockwaves |
 | `tools/record-lockscreen.swift` | records the looping lock-screen video |

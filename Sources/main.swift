@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var meter: AudioMeter?
     private var levels: (Float, Float, Float) = (0, 0, 0)
+    private var settingsChanged: Date?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpMenuBarItem()
@@ -27,7 +28,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.meter = meter
 
         Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { _ in self.pushLevels() }
-        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in self.checkPowerAndSound() }
+        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+            self.checkPowerAndSound()
+            self.reloadIfSettingsChanged()
+        }
+    }
+
+    // saving web/config.js redraws the wallpaper with the new settings
+    private func reloadIfSettingsChanged() {
+        let settings = Bundle.main.resourceURL!.appendingPathComponent("web/config.js").resolvingSymlinksInPath()
+        let changed = (try? settings.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        defer { settingsChanged = changed }
+        guard let previous = settingsChanged, changed != previous else { return }
+        webViews.forEach { $0.reloadFromOrigin() }
     }
 
     // a wallpaper completely hidden behind windows stops drawing
