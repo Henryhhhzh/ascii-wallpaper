@@ -284,8 +284,33 @@ vec3 liquidAt(vec2 uv) {
   return colour * mix(1.0, 2.0 * speck * speck, skyward);
 }
 
+// The liquid draped over the ball is never still. Now and then it splashes up the ball in a
+// rounded tongue, which then slowly runs back down; each of these drips comes once or twice a
+// loop, so the lock-screen video still repeats. x and the result are in ball radii.
+const int DRIPS = 4;
+const float DRIP_HEIGHT = 0.35;
+
+float dripsAt(float x) {
+  float lift = 0.0;
+  for (int i = 0; i < DRIPS; i++) {
+    vec2 seed = vec2(float(i), 4.2);
+    float centre = -0.85 + 1.75 * (float(i) + 0.2 + 0.6 * hash21(seed)) / float(DRIPS);
+    float halfWidth = 0.12 + 0.1 * hash21(seed + 1.0);
+    float cycles = 1.0 + floor(2.0 * hash21(seed + 2.0));
+    float phase = fract(cycles * uTime / LOOP + hash21(seed + 3.0));
+    // up quickly, then down slowly
+    float height = smooth01(phase / 0.15) * smooth01((1.0 - phase) / 0.85);
+    float u = (x - centre) / halfWidth;
+    float tongue = pow(max(1.0 - u * u, 0.0), 0.6) + 0.25 * exp(-0.25 * u * u);
+    lift = max(lift, DRIP_HEIGHT * (0.6 + 0.4 * hash21(seed + 4.0)) * height * tongue);
+  }
+  // and its edge sloshes gently back and forth
+  return lift + 0.04 * sin(TAU * (1.2 * x - 2.0 * uTime / LOOP));
+}
+
 // How far below the liquid's lapped edge this point of the ball is (negative = above it),
-// p in ball radii. The edge runs through the waterline's points.
+// p in ball radii. The edge runs through the waterline's points, with the drips running up
+// and down it.
 float underLiquid(vec2 p) {
   float edge = WATERLINE[0].y;
   for (int i = 1; i < WATERLINE_POINTS; i++) {
@@ -293,7 +318,22 @@ float underLiquid(vec2 p) {
     vec2 b = WATERLINE[i];
     if (p.x >= a.x) edge = mix(a.y, b.y, clamp((p.x - a.x) / (b.x - a.x), 0.0, 1.0));
   }
-  return p.y - edge;
+  return p.y - (edge - dripsAt(p.x));
+}
+
+// Ripples running down the liquid draped over the ball, from its edge: how far the liquid at
+// this point of the ball is shifted (in squares). They fade out towards the ball's outline,
+// where the film meets the rest of the liquid.
+const float FILM_RIPPLE_LENGTH = 0.22;
+const float FILM_RIPPLES_PER_LOOP = 12.0;
+const float FILM_RIPPLE_SIZE = 0.07;
+
+vec2 filmFlowAt(vec2 uv) {
+  vec2 p = inBall(uv);
+  float onFilm = smooth01((1.0 - length(p)) / 0.25);
+  float wave = sin(TAU * (underLiquid(p) / FILM_RIPPLE_LENGTH - FILM_RIPPLES_PER_LOOP * uTime / LOOP)
+                   + 4.0 * valueNoise(vec2(2.5 * p.x, 0.5)));
+  return vec2(0.3, 1.0) * FILM_RIPPLE_SIZE * R_UV * wave * onFilm;
 }
 
 bool codedIsMetal(vec2 uv) {
@@ -333,14 +373,22 @@ vec3 metalAt(vec2 p) {
 }
 
 // the red line, straight from its start into the pool, widening and turning pink as it goes
-// (and carrying straight on out of the top of the square)
+// (and carrying straight on out of the top of the square). Bright glints stream down it into
+// the pool, so it flows without moving: this many glints along it, each passing a point this
+// many times a loop.
+const float RED_GLINTS = 9.0;
+const float RED_GLINTS_PER_LOOP = 20.0;
+
 vec4 redLineAt(vec2 uv) {
   vec2 span = RED_END - RED_START;
   float t = dot(uv - RED_START, span) / dot(span, span);
   float across = abs((uv.x - RED_START.x) * span.y - (uv.y - RED_START.y) * span.x) / length(span);
   float halfWidth = 0.5 * mix(RED_WIDTH_START, RED_WIDTH_END, max(t, 0.0));
   float coverage = smooth01((halfWidth - across) / 0.002) * smooth01((1.0 - t) * length(span) / 0.004);
-  return vec4(mix(RED_COLOUR, RED_COLOUR_END, smooth01((t - 0.85) / 0.15)), coverage);
+  float wave = RED_GLINTS * t - RED_GLINTS_PER_LOOP * uTime / LOOP;
+  float glint = pow(0.5 + 0.5 * sin(TAU * wave), 6.0) * (0.5 + 0.5 * hash21(vec2(floor(wave), 2.7)));
+  vec3 colour = mix(RED_COLOUR, RED_COLOUR_END, smooth01((t - 0.85) / 0.15));
+  return vec4(mix(colour * 0.85, vec3(1.0, 0.72, 0.78), 0.75 * glint), coverage);
 }
 
 ${SCENE.pool.shapes.map((shape, i) => glslPolygon(`poolShape${i}`, shape)).join("\n")}
@@ -374,18 +422,20 @@ vec4 tailAt(vec2 uv, out float rim) {
   return vec4(colour, coverage);
 }
 
-vec3 codedCoverAt(vec2 uv) {
-  vec3 colour = liquidAt(uv);
+// uv: where this point is; rest: where the music's shoves have moved the liquid here from.
+// The red line and the pool stay put.
+vec3 codedCoverAt(vec2 uv, vec2 rest) {
+  vec3 colour = liquidAt(rest - filmFlowAt(rest));
   float rim;
   // the tail floats in the liquid, so the currents carry it about too
-  vec4 hot = tailAt(uv - carriedAt(uv), rim);
+  vec4 hot = tailAt(rest - carriedAt(rest), rim);
   colour *= 1.0 - 0.85 * rim;
   colour = mix(colour, hot.rgb, hot.a);
   vec4 red = redLineAt(uv);
   colour = mix(colour, red.rgb, red.a);
   vec4 pool = poolAt(uv);
   colour = mix(colour, pool.rgb, pool.a);
-  vec2 p = inBall(uv);
+  vec2 p = inBall(rest);
   float onBall = smooth01((1.0 - length(p)) * R_UV / 0.002) * smooth01(-underLiquid(p) / 0.03);
   return mix(colour, metalAt(p), onBall);
 }

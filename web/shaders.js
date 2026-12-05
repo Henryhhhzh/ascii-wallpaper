@@ -220,7 +220,7 @@ vec3 withoutTitles(vec2 uv) {
 
 vec3 coverAt(vec2 uv) {
   vec2 rest = uv - displacement(uv);
-  vec3 c = (CODED ? codedCoverAt(rest) : withoutTitles(rest)) * COVER_GAIN;
+  vec3 c = (CODED ? codedCoverAt(uv, rest) : withoutTitles(rest)) * COVER_GAIN;
   // as before: the red line, pink pool and molten trail flash with each hit (brightness
   // follows the pulse, which rests at 0.75), the ball pumps a little, the liquid more, and
   // shockwaves flare pink-white across the lines as they pass
