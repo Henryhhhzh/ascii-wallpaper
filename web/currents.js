@@ -21,6 +21,11 @@ const CURRENTS_CONFINEMENT = 1.0;
 // how far apart the stirring's pushes are, in squares, and how fast they change
 const STIRRING_SIZE = 0.3;
 const STIRRING_CHANGE = 0.4;
+// Beside the wake the liquid is stirred more gently, as a wake widens and the ball's wash runs
+// off to the sides: this much of the wake's stirring at its edge, dying away over this many
+// degrees further round towards the front of the ball
+const SIDE_STIRRING = 0.35;
+const SIDE_SPREAD = 50;
 // seconds of currents run before the first frame, so the liquid starts already moving
 const CURRENTS_WARM_UP = 6;
 
@@ -41,6 +46,16 @@ const float DAMPING = ${glslFloat(CURRENTS_DAMPING)};
 const float CONFINEMENT = ${glslFloat(CURRENTS_CONFINEMENT)};
 const float STIRRING_SIZE = ${glslFloat(STIRRING_SIZE)};
 const float STIRRING_CHANGE = ${glslFloat(STIRRING_CHANGE)};
+const float SIDE_STIRRING = ${glslFloat(SIDE_STIRRING)};
+const float SIDE_SPREAD = ${glslFloat(SIDE_SPREAD)};
+
+// how hard the ball stirs the liquid here: its wake, and more gently beside it
+float stirredAt(vec2 uv) {
+  vec2 frame = pathFrame(uv + pathAhead() * R_UV);
+  float opening = frame.y > 0.0 ? WAKE_OPENING_RIGHT : WAKE_OPENING_LEFT;
+  float beside = smooth01((opening + SIDE_SPREAD - abs(degrees(atan(frame.y, frame.x)))) / SIDE_SPREAD);
+  return max(wakeAt(uv), SIDE_STIRRING * beside * smooth01(length(frame) / (2.0 * R_UV)));
+}
 
 // this grid cell's place in its textures, and in the scene (fractions of the cover square)
 vec2 here() { return gl_FragCoord.xy / uGrid; }
@@ -80,7 +95,7 @@ const CURRENTS_PASSES = {
     float t = uTime * STIRRING_CHANGE;
     vec2 push = vec2(valueNoise(q + vec2(0.9, 0.5) * t) + 0.6 * valueNoise(q * 1.9 - vec2(0.6, 0.8) * t + 5.1),
                      valueNoise(q + vec2(-0.5, 0.8) * t + 9.7) + 0.6 * valueNoise(q * 1.9 + vec2(0.6, -0.9) * t + 2.3));
-    float strength = STIRRING * wakeAt(uv) * (uKick + uEnergy) * freeOfBall(uv);
+    float strength = STIRRING * stirredAt(uv) * (uKick + uEnergy) * freeOfBall(uv);
     velocity += push * strength * uStep;
     outCell = vec4(velocity * exp(-DAMPING * uStep), 0.0, 1.0);
   }`,
