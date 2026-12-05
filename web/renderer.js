@@ -1,14 +1,13 @@
-// The cover is a 1080x1080 square, centred on screen. ZOOM_OUT shows more of the field
-// around it (smaller ball and lines) while keeping the characters the same size.
-const ZOOM_OUT = 1.39;
-const ART_VIEW_HEIGHT = 1080 * ZOOM_OUT;
-const ART_VIEW_TOP = 540 - ART_VIEW_HEIGHT / 2;
+// The reference frame is 1080 art-pixels tall, showing rows 120..1200, centred on X = 540.
+// To fill a wide screen we keep that vertical framing and just let the field extend sideways.
+const ART_VIEW_TOP = 120;
+const ART_VIEW_HEIGHT = 1080;
 const ART_CENTRE_X = 540;
 // Each character covers 2x4 dots. Sized from the reference video, where the ball is
 // about 15 rows tall; each line is a bundle of 3-4 thin strokes (one per dot column)
 // with a dark gap of about 2 strokes before the next.
-const DOT_W_ART = 3.2;
-const DOT_H_ART = 4.2;
+const DOT_W_ART = 2.3;
+const DOT_H_ART = 3.0;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.

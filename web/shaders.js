@@ -25,22 +25,17 @@ const float ART_H = 1080.0;
 const float BEAT = 0.48;
 const float LOOP = 32.0 * BEAT;
 const float SPEED = 5100.0 / LOOP;
-// Lines converge very gently on a vanishing point far above the frame.
-const float VX = -1717.0;
-const float VY = -2500.0;
-const float K = 190.0;
-const float BOW = 0.0205;
-const vec2 BALL = vec2(583.0, 670.0);
-const float R = 125.0;
+const float VX = -343.0;
+const float VY = -600.0;
+const float K = 110.0;
+const vec2 BALL = vec2(733.0, 730.0);
+const float R = 90.0;
 
-const vec3 RIDGE_DARK = vec3(0.42, 0.16, 0.68);
-const vec3 RIDGE_LIGHT = vec3(0.84, 0.58, 1.00);
-const vec3 HAZE = vec3(0.30, 0.12, 0.42);
-const vec3 PURPLE = vec3(0.50, 0.28, 0.72);
-const vec3 RED = vec3(0.95, 0.15, 0.15);
-const vec3 PINK = vec3(1.00, 0.36, 0.62);
-const vec3 ORANGE = vec3(1.00, 0.52, 0.14);
-const vec3 YELLOW = vec3(1.00, 0.84, 0.30);
+const vec3 PURPLE = vec3(0.36, 0.25, 0.80);
+const vec3 LILAC = vec3(0.80, 0.72, 1.00);
+const vec3 RED = vec3(0.90, 0.16, 0.13);
+const vec3 ORANGE = vec3(1.00, 0.55, 0.12);
+const vec3 YELLOW = vec3(1.00, 0.86, 0.32);
 
 float smooth01(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 
@@ -56,9 +51,9 @@ struct Field { float w; float wb; float behind; float sheen; float along; };
 
 Field field(float X, float Y, float t) {
   float k = TAU * t / LOOP;
-  float w = (X - VX) / (Y - VY) + BOW * pow((Y - 300.0) / ART_H, 2.0);
+  float w = (X - VX) / (Y - VY) + 0.035 * pow((Y - 300.0) / ART_H, 2.0);
   float s = 1000.0 / (Y - VY);
-  float wb = (BALL.x - VX) / (BALL.y - VY) + BOW * pow((BALL.y - 300.0) / ART_H, 2.0);
+  float wb = (BALL.x - VX) / (BALL.y - VY) + 0.035 * pow((BALL.y - 300.0) / ART_H, 2.0);
   wb = (floor(wb * K) + 0.5) / K;
   float dx = X - BALL.x;
   float dy = Y - BALL.y;
@@ -74,29 +69,28 @@ Field field(float X, float Y, float t) {
   float push = uKick * 1.28 * (clear - across);
 
   float flow = along - SPEED * t;
-  float chan = 0.9 + 0.7 * smooth01(along / 500.0);
+  float chan = 0.55 + 0.35 * smooth01(along / 500.0);
 
-  // behind it the lines are stirred up in a wide wedge, each wiggling to its own rhythm
-  float v = smooth01((along + R) / 120.0) * smooth01((along + R * 0.9 - abs(across)) / 120.0);
+  // behind it the lines are stirred up, each wiggling to its own rhythm
+  float v = smooth01((along + 30.0) / 80.0) * smooth01((along * 0.45 + R * 0.7 - abs(across)) / 60.0);
   float lane = (w - wb) * K - 0.5;
   float i = floor(lane);
   float blend = smooth01(lane - i);
   float marble = wiggle(i, flow) * (1.0 - blend) + wiggle(i + 1.0, flow) * blend;
-  push += uKick * 24.0 * v * marble * exp(-max(along - 500.0, 0.0) / 1500.0);
+  push += uKick * 13.0 * v * marble * exp(-max(along - 250.0, 0.0) / 800.0);
 
-  float snake = 40.0 * sin(TAU * flow / 510.0) * smooth01(along / 150.0);
+  float snake = 26.0 * sin(TAU * flow / 510.0) * smooth01(along / 150.0);
   w += push / (Y - VY);
   float behind = smooth01(along / 30.0) * smooth01((chan - abs((w - wb) * K - snake * K / (Y - VY))) / 0.15);
 
   float ph = fract(sin(floor((w - wb) * K) * 45.164) * 24634.6345);
   float sheen = 1.0 + 0.22 * sin(TAU * (along - SPEED * t) / 85.0 + TAU * ph) * smooth01(along / 100.0);
 
-  w += 0.0007 * sin(s * 40.0 + X / 300.0 - 2.0 * k);
+  w += 0.0012 * sin(s * 40.0 + X / 300.0 - 2.0 * k);
   return Field(w, wb, behind, sheen, along);
 }
 
-// (from the reference video) smooth dark grey metal, lit from up on the left,
-// two soft highlights, chrome reflection of the field
+// smooth dark grey metal, lit from up on the left, two soft highlights, chrome reflection of the field
 vec3 ballColour(vec2 b) {
   vec3 n = vec3(b.x, -b.y, sqrt(max(1.0 - dot(b, b), 0.0)));
   vec3 lightDir = normalize(vec3(-0.55, 0.6, 0.55));
@@ -106,29 +100,6 @@ vec3 ballColour(vec2 b) {
   vec3 reflected = reflect(vec3(0.0, 0.0, -1.0), n);
   vec3 chrome = reflected.y > 0.0 ? vec3(0.09, 0.08, 0.11) * (1.0 - reflected.y) : PURPLE * 0.5 * (0.3 - reflected.y);
   return vec3(0.26) * (0.3 + 0.7 * diffuse) + chrome * 0.6 + vec3(0.9) * (keyLight + rimLight);
-}
-
-// How the ball sits sunk in the surface (replicated from the reference video's frames):
-// a dark cap with a few flat ripples sits just in front of (above) it, and small pink
-// splashes sit at its bottom corners and where the red line hits.
-
-float hash2(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
-
-// 1 on the two middle dot-rows of a character row (so the cell becomes '-'), in broken dashes
-float ripple(ivec2 cell, float X, float density) {
-  X *= 0.6;
-  int row = cell.y % 4;
-  if (row != 1 && row != 2) return 0.0;
-  float textRow = float(cell.y / 4);
-  float dash = hash2(vec2(textRow, floor(X / 45.0 + textRow * 0.37)));
-  return dash < density ? 1.0 : 0.0;
-}
-
-bool inSplash(vec2 rel) {
-  vec2 a = (rel - vec2(-0.62, 0.86)) / vec2(0.10, 0.07);
-  vec2 c = (rel - vec2(0.60, 0.86)) / vec2(0.08, 0.07);
-  vec2 top = (rel - vec2(-0.25, -0.97)) / vec2(0.15, 0.06);
-  return dot(a, a) < 1.0 || dot(c, c) < 1.0 || dot(top, top) < 1.0;
 }
 
 // Shockwaves: on each audio hit a ring leaves the ball and travels out across the field,
@@ -152,7 +123,7 @@ void main() {
   float wave = shockwave(length(vec2(X - BALL.x, (Y - BALL.y) * 1.6)));
   Field F = field(X, Y, uTime);
   F.w += wave * 22.0 * sign(X - BALL.x) / (Y - VY);
-  // which way the line runs here, so the cell can be drawn with a matching stroke (| \\ /)
+  // which way the line runs here, so it can be drawn as hairlines slanted the same way
   float wRight = field(X + 1.0, Y, uTime).w + wave * 22.0 * sign(X + 1.0 - BALL.x) / (Y - VY);
   float wDown = field(X, Y + 1.0, uTime).w + wave * 22.0 * sign(X - BALL.x) / (Y + 1.0 - VY);
   float lean = atan(-(wDown - F.w), wRight - F.w);
@@ -160,60 +131,46 @@ void main() {
   float f = fract(F.w * K);
   float line = smooth01((0.30 - abs(f - 0.5)) / 0.07);
 
-  // the field fills the frame, fading into purple haze in the top-right corner
-  float haze = smooth01((X - 800.0 - 1.2 * Y) / 500.0);
-  float dome = 1.0 - haze;
+  // lit from the left, fading into the dark up top and over to the right
+  float near = smooth01((Y - 200.0) / 500.0);
   float light = smooth01((1250.0 - X - 0.45 * Y) / 800.0);
-  vec3 faint = mix(PURPLE, HAZE, haze) * dome * 0.35;
+  float dome = smooth01((Y - 250.0 - 0.00045 * pow(X - 250.0, 2.0) + 120.0) / 160.0);
+  vec3 col = PURPLE + (LILAC - PURPLE) * (light * near);
+  col += (vec3(1.0, 0.85, 1.0) - col) * (0.35 * pow(light, 3.0) * near);
+  vec3 faint = col * dome * 0.35;
 
-  // each line is a raised glossy ridge: lilac-pink along the top, purple down the sides
+  // each line is a raised glossy ridge
   float q = clamp((f - 0.5) / 0.30, -1.0, 1.0);
   float ridge = sqrt(1.0 - q * q);
   float gloss = exp(-pow((q + 0.35) / 0.18, 2.0));
-  vec3 col = mix(RIDGE_DARK, RIDGE_LIGHT, pow(ridge, 1.5)) * (0.8 + 0.3 * light);
-  col += vec3(1.0, 0.85, 1.0) * 0.22 * gloss;
-  col = mix(col, HAZE, haze * 0.7) * line * dome * F.sheen;
+  col = col * (0.30 + 0.85 * ridge) + vec3(1.0, 0.92, 1.0) * (0.45 * gloss * light * near);
+  col *= line * dome * F.sheen;
 
-  // (from the reference video) the one red line: the ball's own line, running down into it
+  // the one red line, running down to the ball
   float mine = smooth01((0.40 - abs(F.w - F.wb) * K) / 0.08);
   float above = Y < BALL.y ? 1.0 : 0.0;
   line = max(line, mine * above * dome);
   mine *= above;
   col = col * (1.0 - mine) + RED * (mine * dome * uPulse * 1.3);
 
-  // the molten channel the ball leaves behind: pink, then orange, then yellow
+  // the narrow molten channel the ball leaves behind: red, going orange, then yellow
   float torn = F.behind * dome;
-  vec3 hot = PINK + (ORANGE - PINK) * smooth01((F.along - 150.0) / 300.0);
-  hot += (YELLOW - hot) * smooth01((F.along - 450.0) / 350.0);
+  vec3 hot = RED + (ORANGE - RED) * smooth01((F.along - 60.0) / 200.0);
+  hot += (YELLOW - hot) * smooth01((F.along - 300.0) / 300.0);
   col = col * (1.0 - torn) + hot * (torn * (1.2 + 0.3 * (uPulse - 0.75)));
   line = max(line, torn);
 
   // the whole field pumps with the music, and shockwaves flare pink-white as they pass
-  col *= 0.95 + 0.4 * uEnergy;
+  col *= 0.95 + 0.65 * uEnergy;
   col += vec3(1.0, 0.7, 0.95) * min(wave, 1.2) * line * dome * 0.9;
 
-  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 1.0) / 4.0);
+  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0);
   line *= gap;
   col *= gap;
 
   vec2 b = (vec2(X, Y) - BALL) / R;
-  bool inBall = dot(b, b) < 1.0;
-  float pump = 0.95 + 0.5 * uEnergy;
-
-  if (inSplash(b)) {
-    outDot = vec4(clamp(PINK * 1.1 * pump, 0.0, 1.0), 0.5);
-    return;
-  }
-
-  if (inBall) {
-    outDot = vec4(clamp(ballColour(b) * pump, 0.0, 1.0), 0.5);
-    return;
-  }
-
-  vec2 cap = vec2(b.x / 0.75, (b.y + 1.0) / 0.45);
-  if (dot(cap, cap) < 1.0) {
-    vec3 dim = vec3(0.45, 0.40, 0.55) * pump;
-    outDot = ripple(cell, X, 0.35) > 0.5 ? vec4(dim, 0.85) : vec4(0.0);
+  if (dot(b, b) < 1.0) {
+    outDot = vec4(clamp(ballColour(b) * (0.95 + 0.5 * uEnergy), 0.0, 1.0), 0.5);
     return;
   }
 
