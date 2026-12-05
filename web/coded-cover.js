@@ -51,6 +51,8 @@ const float STRIPE_VARIETY = ${glslFloat(stripes.variety)};
 const float STRIPE_SHADING = ${glslFloat(stripes.shading)};
 const float STRIPE_GLOSS = ${glslFloat(stripes.gloss)};
 const bool TRACED = ${HAS_TRACED_SWIRLS};
+const vec2 TRACED_VANISHING_POINT = ${HAS_TRACED_SWIRLS ? glslVec2(TRACED_SWIRLS.vanishingPoint) : "vec2(0.0)"};
+const float TRACED_DENSITY = ${HAS_TRACED_SWIRLS ? glslFloat(TRACED_SWIRLS.density) : "1.0"};
 const float FINE_SOFTNESS = ${glslFloat(marbling.fineSoftness)};
 const float SKY_GRAIN = ${glslFloat(SCENE.skyGrain)};
 const float TOP_FADE = ${glslFloat(SCENE.topFade)};
@@ -146,32 +148,50 @@ struct Stripe {
   float brightness;
 };
 
-// The stripes from the formula. Like the painted cover's, they're not perfect: each wavers a
-// little, and has its own thickness and brightness. Perfectly regular stripes would print as
-// rows of the same letter.
-Stripe formulaStripe(vec2 uv) {
-  vec2 q = partedAroundBall(uv);
-  float w = (q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y);
-  float phase = w * STRIPE_DENSITY + STRIPE_OFFSET + marbleAt(uv) + STRIPE_WAVER * valueNoise(uv * 110.0);
+// The stripe at a stripe number ("phase": a stripe's middle is at .5, the gap at .0), where
+// "across" is the way the numbers grow. Like the painted cover's, the stripes aren't perfect:
+// each has its own thickness and brightness. Perfectly regular stripes would print as rows of
+// the same letter.
+Stripe stripeAt(float phase, vec2 across) {
   float stripe = floor(phase);
   float thickness = STRIPE_THICKNESS * (1.0 + STRIPE_VARIETY * (hash21(vec2(stripe, 3.1)) - 0.5));
   float offset = fract(phase) - 0.5;
-  vec2 across = normalize(vec2(1.0, -(q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y)));
   return Stripe(abs(offset) / (0.5 * thickness), across * sign(offset),
                 1.0 + STRIPE_VARIETY * (hash21(vec2(stripe, 7.7)) - 0.5));
 }
 
-// The stripes traced from the cover (tools/trace-cover.sh): each texel says where it sits
-// across its stripe as a direction in 3D, from (1, 0, 0) at a stripe's middle, through
-// (0, side) at its edge, to (-1, 0, 0) in the middle of the gap.
-uniform sampler2D uSwirls;
-uniform sampler2D uSwirlsExtra;
+// the stripes from the formula, each wavering a little
+Stripe formulaStripe(vec2 uv) {
+  vec2 q = partedAroundBall(uv);
+  float w = (q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y);
+  float phase = w * STRIPE_DENSITY + STRIPE_OFFSET + marbleAt(uv) + STRIPE_WAVER * valueNoise(uv * 110.0);
+  return stripeAt(phase, normalize(vec2(1.0, -w)));
+}
 
-Stripe tracedStripe(vec2 uv) {
-  vec3 n = texture(uSwirls, uv).rgb * 2.0 - 1.0;
-  n /= max(length(n), 1e-3);
-  float fromMiddle = acos(clamp(n.x, -1.0, 1.0)) / (3.14159265 * STRIPE_THICKNESS);
-  return Stripe(fromMiddle, n.yz / max(length(n.yz), 1e-3), 1.0);
+// The stripes traced from the cover (tools/trace-cover.sh), numbered across it. Each texel
+// holds how far the cover's stripe number there is from the plain formula's (stripes running
+// to the vanishing point), the same smoothed, and how fine the cover's stripes are there.
+uniform sampler2D uSwirls;
+// beyond the square, the measurements carry on outward, smoothing out over this distance
+const float TRACED_FADE = 0.06;
+
+// the cover's stripe number here, how fine its stripes are, and how far beyond the square
+vec3 tracedAt(vec2 uv) {
+  vec2 inside = clamp(uv, 0.0, 1.0);
+  vec3 measured = texture(uSwirls, inside).rgb;
+  float beyond = smooth01(length(uv - inside) / TRACED_FADE);
+  float w = (uv.x - TRACED_VANISHING_POINT.x) / (uv.y - TRACED_VANISHING_POINT.y);
+  return vec3(w * TRACED_DENSITY + mix(measured.r, measured.g, beyond), measured.b * (1.0 - beyond), beyond);
+}
+
+// The traced stripes at the density set in config.js: at half the cover's, every second
+// stripe number is a stripe, so the swirls keep their shape with stripes twice as wide.
+Stripe tracedStripe(vec2 uv, out float fineness) {
+  vec3 here = tracedAt(uv);
+  vec2 across = vec2(tracedAt(uv + vec2(1e-3, 0.0)).x, tracedAt(uv + vec2(0.0, 1e-3)).x) - here.x;
+  fineness = here.y;
+  float phase = here.x * STRIPE_DENSITY / TRACED_DENSITY + STRIPE_OFFSET + STRIPE_WAVER * valueNoise(uv * 110.0) * here.z;
+  return stripeAt(phase, normalize(across));
 }
 
 // Each stripe is lit like a glossy tube, from the upper left: brighter and shiny on the side
@@ -211,16 +231,11 @@ float lightingAt(vec2 uv) {
 }
 
 vec3 liquidAt(vec2 uv) {
-  vec2 stripe = tubeLight(formulaStripe(uv));
-  if (TRACED) {
-    // inside the square, wherever the cover shows liquid, the traced stripes take over; where
-    // they're finer than a character they're drawn as the soft mid-tone they look like
-    vec3 extra = texture(uSwirlsExtra, uv).rgb;
-    float inSquare = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.02);
-    vec2 traced = tubeLight(tracedStripe(uv));
-    traced = mix(traced, vec2(STRIPE_THICKNESS, 1.0), FINE_SOFTNESS * extra.g);
-    stripe = mix(stripe, traced, extra.r * inSquare);
-  }
+  float fineness = 0.0;
+  vec2 stripe = TRACED ? tubeLight(tracedStripe(uv, fineness)) : tubeLight(formulaStripe(uv));
+  // where the cover's stripes are finer than a character, they're drawn as the soft mid-tone
+  // they look like
+  stripe = mix(stripe, vec2(STRIPE_THICKNESS, 1.0), FINE_SOFTNESS * fineness);
   float diagonal = lightingAt(uv);
   vec3 light = lightAt(diagonal) * smooth01((uv.y + TOP_FADE) / TOP_FADE);
   // the stripes break up into a haze of purple speckle as they fade into the sky

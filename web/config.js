@@ -9,6 +9,11 @@ const SCENE = {
   // "photo": the original version, which nudges the real cover image around.
   cover: "coded",
 
+  // how many rows of characters fill the screen, top to bottom. More rows = smaller characters,
+  // so the stripes show as streaks instead of breaking up into noise (the original video
+  // had about 88)
+  rows: 175,
+
   // the TAME IMPALA / CURRENTS titles, at their places on the cover
   titles: true,
 
@@ -19,8 +24,9 @@ const SCENE = {
   stripes: {
     // the point far up and to the left that all the stripes run towards
     vanishingPoint: [-0.752, -0.904],
-    // how many stripes there are (more = finer)
-    density: 98.4,
+    // how many stripes there are (more = finer). The cover has 98.4; fewer, wider stripes show
+    // as clearer streaks in characters. Traced swirls keep their shape at any density
+    density: 65.6,
     // how much of each stripe is lit (the rest is the black gap between stripes)
     thickness: 0.6,
     // nudges every stripe sideways by a fraction of a stripe

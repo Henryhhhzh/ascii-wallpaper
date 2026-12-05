@@ -44,7 +44,8 @@ The first time, macOS asks to let it record system audio. Allow it; that's how i
 ## Customising
 
 Everything about the coded cover is in `web/config.js`. That covers:
-- the stripes' angle, density, colours and shine;
+- the character size (`rows`): smaller characters show the stripes as streaks rather than noise;
+- the stripes' angle, density, colours and shine. The cover has 98.4 stripes; the default 65.6 draws fewer, wider ones, which read more clearly in characters;
 - the ball's size, position and shine;
 - the red line, the pink pool's outline, and the tail's path, widths and colours;
 - the marbling;
@@ -60,7 +61,7 @@ The marbled swirls behind the ball are a painting, so a formula can only imitate
 tools/trace-cover.sh path/to/cover.jpg
 ```
 
-This measures where every stripe runs and writes `web/traced-swirls.js`, which git ignores. The first run installs numpy and Pillow into `tools/.venv`. The stripes still take their colours, thickness and shine from `config.js`. Without the file, or with `marbling.traced: false`, the swirls are made up from the `marbling` settings instead.
+This numbers the cover's stripes (which stripe every point is on) and writes `web/traced-swirls.js`, which git ignores. The first run installs numpy and Pillow into `tools/.venv`. The stripes still take their colours, thickness and shine from `config.js`. Because they're numbered, any `density` keeps the swirls' shape: half the cover's draws every second stripe, twice as wide. Without the file, or with `marbling.traced: false`, the swirls are made up from the `marbling` settings instead.
 
 ## Using the real cover instead
 
