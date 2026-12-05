@@ -36,6 +36,7 @@ const vec3 LILAC = vec3(0.80, 0.72, 1.00);
 const vec3 RED = vec3(0.90, 0.16, 0.13);
 const vec3 ORANGE = vec3(1.00, 0.55, 0.12);
 const vec3 YELLOW = vec3(1.00, 0.86, 0.32);
+const vec3 PINK = vec3(1.00, 0.36, 0.62);
 
 float smooth01(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 
@@ -126,14 +127,11 @@ void main() {
   float Y = uOrigin.y + (float(cell.y) + 0.5) * uArtPerDot.y;
 
   float wave = shockwave(length(vec2(X - BALL.x, (Y - BALL.y) * 1.6)));
-  // The surface parts round the front of the ball and closes back in behind it (the
-  // reference's own "reach" ellipse). Where it has closed, it covers the ball: that's the
-  // sunken part, and the edge of that ellipse is the waterline.
+  // where this spot is relative to the ball's motion: along (+ = behind it) and across
   vec2 toBall = vec2(X, Y) - BALL;
   vec2 ahead = normalize(BALL - vec2(VX, VY));
   float alongB = dot(toBall, ahead);
   float acrossB = toBall.x * ahead.y - toBall.y * ahead.x;
-  float closing = length(vec2(acrossB, max(alongB, 0.0) * 1.9)) / R;
   Field F = field(X, Y, uTime);
   F.w += wave * 22.0 * sign(X - BALL.x) / (Y - VY);
   // which way the line runs here, so it can be drawn as hairlines slanted the same way
@@ -159,12 +157,15 @@ void main() {
   col = col * (0.30 + 0.85 * ridge) + vec3(1.0, 0.92, 1.0) * (0.45 * gloss * light * near);
   col *= line * dome * F.sheen;
 
-  // the one red line, running down to the ball
-  float mine = smooth01((0.40 - abs(F.w - F.wb) * K) / 0.08);
-  float above = Y < BALL.y ? 1.0 : 0.0;
+  // the one red line, running down to the ball and (like the cover) swelling into a pink
+  // teardrop as it reaches it
+  float edgeDist = length(vec2(X, Y) - BALL) - R;
+  float swell = exp(-max(edgeDist, 0.0) / 45.0);
+  float mine = smooth01((0.40 + 2.2 * swell - abs(F.w - F.wb) * K) / 0.08);
+  float above = alongB < 0.2 * R ? 1.0 : 0.0;
   line = max(line, mine * above * dome);
   mine *= above;
-  col = col * (1.0 - mine) + RED * (mine * dome * uPulse * 1.3);
+  col = col * (1.0 - mine) + mix(RED, PINK, swell) * (mine * dome * uPulse * 1.3);
 
   // the narrow molten channel the ball leaves behind: red, going orange, then yellow
   float torn = F.behind * dome;
@@ -177,34 +178,44 @@ void main() {
   col *= 0.95 + 0.65 * uEnergy;
   col += vec3(1.0, 0.7, 0.95) * min(wave, 1.2) * line * dome * 0.9;
 
-  // the dark gap where lines part around the ball, only above the surface: below it the
-  // surface meets the ball, which is what makes it look sunk in
-  // the dark gap where lines part round the ball, only at its front: behind, the surface meets it
-  float gap = max(smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0), smooth01((alongB - 0.15 * R) / (0.35 * R)));
-  line *= gap;
-  col *= gap;
-
   vec2 b = (vec2(X, Y) - BALL) / R;
   float pump = 0.95 + 0.5 * uEnergy;
-  bool covered = alongB > 0.0 && closing > 1.0;
-  if (dot(b, b) < 1.0 && alongB > 0.0 && closing > 1.0 && closing < 1.1) {
-    // the lip of surface where it closes over the ball, catching the light
-    float gx = 2.0 * acrossB * ahead.y + 7.22 * alongB * ahead.x;
-    float gy = -2.0 * acrossB * ahead.x + 7.22 * alongB * ahead.y;
-    float lipLean = atan(-gy, gx);
-    lipLean = lipLean > 1.5708 ? lipLean - 3.14159 : (lipLean < -1.5708 ? lipLean + 3.14159 : lipLean);
-    outDot = vec4(clamp(LILAC * 1.1 * pump, 0.0, 1.0), 0.9 + 0.1 * (lipLean / 3.14159 + 0.5));
+  float ballLean = atan(-b.y / (b.x + 1e-4));
+
+  // Like the cover the ball is only just sunk: the liquid laps over a sliver of its bottom
+  // edge (furthest behind it), rising a little up its sides.
+  float rim = 0.84 + 0.16 * pow(clamp(acrossB / R, -1.0, 1.0), 2.0);
+  bool lapped = alongB > 0.15 * R && length(b) > rim;
+  if (dot(b, b) < 1.0 && lapped && length(b) < rim + 0.07) {
+    // the glossy crest of liquid curling over the ball's edge
+    outDot = vec4(clamp(LILAC * 1.15 * pump, 0.0, 1.0), 0.9 + 0.1 * (ballLean / 3.14159 + 0.5));
     return;
   }
-  if (dot(b, b) < 1.0 && covered) {
-    // surface lying over the sunken part, shaded by the ball just past the lip
-    col *= 0.45 + 0.55 * smooth01((closing - 1.1) / 0.5);
-  } else if (dot(b, b) < 1.0) {
-    // a dark contact shadow on the ball just above where the surface meets it
-    float contact = alongB > 0.0 ? 0.25 + 0.75 * smooth01((1.0 - closing) / 0.2) : 1.0;
+  if (dot(b, b) < 1.0 && !lapped) {
+    // a dark contact shadow on the ball just above where the liquid laps it
+    float contact = alongB > 0.15 * R ? 0.35 + 0.65 * smooth01((rim - length(b)) / 0.15) : 1.0;
     outDot = vec4(clamp(ballColour(b) * contact * pump, 0.0, 1.0), 0.5);
     return;
   }
+
+  // Right round the ball's edge the liquid is pushed back: a pink pool on the side the red
+  // line comes in, molten pink-orange where it tears away behind, a dark gap elsewhere.
+  float poolSide = smooth01((-acrossB - 0.1 * R) / (0.25 * R)) * smooth01((0.55 * R - alongB) / (0.3 * R));
+  float moltenSide = smooth01((acrossB - 0.05 * R) / (0.25 * R)) * smooth01((alongB - 0.3 * R) / (0.25 * R));
+  float ringWidth = poolSide > 0.5 ? 0.22 * R * smooth01((0.7 * R - alongB) / (0.9 * R)) + 0.06 * R : 0.12 * R;
+  float ring = 1.0 - smooth01((edgeDist - ringWidth) / 8.0);
+  if (edgeDist > 0.0 && ring > 0.5 && dome > 0.5 && (poolSide > 0.5 || moltenSide > 0.5)) {
+    vec3 hotEdge = poolSide > 0.5 ? PINK : mix(PINK, ORANGE, 0.35);
+    outDot = vec4(clamp(hotEdge * (0.9 + 0.4 * (uPulse - 0.75)) * pump, 0.0, 1.0), 0.9 + 0.1 * (ballLean / 3.14159 + 0.5));
+    return;
+  }
+  float gap = smooth01((edgeDist - 4.0) / 10.0);
+  if (dot(b, b) < 1.0) {
+    // liquid lying over the lapped edge, shaded by the ball
+    gap = 0.55;
+  }
+  line *= gap;
+  col *= gap;
 
   // alpha 1 = this dot is on a line; alpha 0 = gap (rgb holds a faint colour for the '.' fill,
   // stored at 1/4 strength so it barely feeds the bloom)
