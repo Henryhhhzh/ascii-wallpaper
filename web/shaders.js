@@ -4,9 +4,10 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
 `;
 
 // Pass 1: one invocation per character cell. Works like an image-to-ASCII converter run on
-// every frame: read the (animated) cover at the cell's centre, pick a character by brightness
-// from a long ramp, and keep the cover's colour for it. Reading one point (not an average)
-// is what lets the fine stripes break up into contrasty, noisy characters.
+// every frame: read the scene's colour at the cell's centre, pick a character by brightness
+// from a long ramp, and keep the colour for it. Reading one point (not an average) is what
+// lets the fine stripes break up into contrasty, noisy characters. The scene is the real
+// cover around the ball, blended out into the original video's field everywhere else.
 const CELL_SHADER = `#version 300 es
 precision highp float;
 
@@ -42,6 +43,13 @@ const float K = 110.0;
 const vec2 BALL = vec2(733.0, 730.0);
 const float R = 90.0;
 const float ART_PER_UV = R / R_UV;
+const vec3 PURPLE = vec3(0.36, 0.25, 0.80);
+const vec3 LILAC = vec3(0.80, 0.72, 1.00);
+const vec3 RED = vec3(0.90, 0.16, 0.13);
+const vec3 ORANGE = vec3(1.00, 0.55, 0.12);
+const vec3 YELLOW = vec3(1.00, 0.86, 0.32);
+// the cover's colours are darker than the field's, so they're lifted to match
+const float COVER_GAIN = 1.7;
 
 float smooth01(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 
@@ -53,8 +61,9 @@ float wiggle(float n, float flow) {
   return sin(TAU * flow / lam + TAU * h1) + 0.45 * sin(TAU * flow / (lam * 0.5) + TAU * h2);
 }
 
-// sideways push (in art pixels) of the lines at this art-space point
-float push(float X, float Y, float t) {
+// sideways push (in art pixels) of the lines at this art-space point. restingShove is how
+// strongly the ball's resting shape bends the lines (the cover already has that drawn in).
+float push(float X, float Y, float t, float restingShove) {
   float k = TAU * t / LOOP;
   float w = (X - VX) / (Y - VY) + 0.035 * pow((Y - 300.0) / 1080.0, 2.0);
   float wb = (BALL.x - VX) / (BALL.y - VY) + 0.035 * pow((BALL.y - 300.0) / 1080.0, 2.0);
@@ -68,7 +77,7 @@ float push(float X, float Y, float t) {
   // so only the extra shove from each hit is added)
   float reach = max(along < 0.0 ? r : length(vec2(across, along * 1.9)), R);
   float clear = across * (1.0 - pow(R / reach, 2.0));
-  float p = (uKick - 1.0) * 1.28 * (clear - across);
+  float p = (uKick - 1.0 + restingShove) * 1.28 * (clear - across);
 
   // behind it the lines are stirred up, each wiggling to its own rhythm, feathered at the edges
   float flow = along - SPEED * t;
@@ -91,7 +100,7 @@ vec2 displacement(vec2 uv) {
   float dist = length(fromBall);
   // the ball itself stays solid
   float still = smooth01((dist - R_UV * 1.0) / 0.012);
-  vec2 shift = vec2(push(art.x, art.y, uTime) / ART_PER_UV, 0.0);
+  vec2 shift = vec2(push(art.x, art.y, uTime, 0.0) / ART_PER_UV, 0.0);
 
   // shockwaves: rings that leave the ball on each hit and push the surface outward
   for (int i = 0; i < 4; i++) {
@@ -103,20 +112,75 @@ vec2 displacement(vec2 uv) {
 }
 
 vec3 coverAt(vec2 uv) {
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
-  vec3 c = textureLod(uCover, uv - displacement(uv), 0.0).rgb;
+  vec3 c = textureLod(uCover, uv - displacement(uv), 0.0).rgb * COVER_GAIN;
   // the red line and pink pool flash with each hit
-  float hot = smooth01((c.r - max(c.g, c.b) - 0.25) / 0.2);
+  float hot = smooth01((c.r - max(c.g, c.b) - 0.4) / 0.3);
   return c * (1.0 + hot * (uPulse - 0.75) * 0.8) * (0.92 + 0.35 * uEnergy);
+}
+
+// The original video's field, as before: glossy purple lines converging up to the left, lit
+// from the left and fading into the dark at the top, one red line running down to the ball
+// and the molten channel behind it.
+vec3 fieldAt(float X, float Y) {
+  vec2 ahead = normalize(BALL - vec2(VX, VY));
+  float along = dot(vec2(X, Y) - BALL, ahead);
+  float wb = (BALL.x - VX) / (BALL.y - VY) + 0.035 * pow((BALL.y - 300.0) / 1080.0, 2.0);
+  wb = (floor(wb * K) + 0.5) / K;
+  float w = (X - VX) / (Y - VY) + 0.035 * pow((Y - 300.0) / 1080.0, 2.0) + push(X, Y, uTime, 1.0) / (Y - VY);
+  float f = fract(w * K);
+  float line = smooth01((0.30 - abs(f - 0.5)) / 0.07);
+
+  float near = smooth01((Y - 200.0) / 500.0);
+  float light = smooth01((1250.0 - X - 0.45 * Y) / 800.0);
+  float dome = smooth01((Y - 250.0 - 0.00045 * pow(X - 250.0, 2.0) + 120.0) / 160.0);
+  vec3 col = PURPLE + (LILAC - PURPLE) * (light * near);
+  col += (vec3(1.0, 0.85, 1.0) - col) * (0.35 * pow(light, 3.0) * near);
+  float q = clamp((f - 0.5) / 0.30, -1.0, 1.0);
+  float ridge = sqrt(1.0 - q * q);
+  float gloss = exp(-pow((q + 0.35) / 0.18, 2.0));
+  col = col * (0.30 + 0.85 * ridge) + vec3(1.0, 0.92, 1.0) * (0.45 * gloss * light * near);
+  col *= line * dome;
+
+  float mine = smooth01((0.40 - abs(w - wb) * K) / 0.08) * (along < 0.0 ? 1.0 : 0.0);
+  col = col * (1.0 - mine) + RED * (mine * dome * uPulse * 1.3);
+
+  float flow = along - SPEED * uTime;
+  float snake = 26.0 * sin(TAU * flow / 510.0) * smooth01(along / 150.0);
+  float chan = 0.55 + 0.35 * smooth01(along / 500.0);
+  float torn = smooth01(along / 30.0) * smooth01((chan - abs((w - wb) * K - snake * K / (Y - VY))) / 0.15) * dome;
+  vec3 hot = RED + (ORANGE - RED) * smooth01((along - 60.0) / 200.0);
+  hot += (YELLOW - hot) * smooth01((along - 300.0) / 300.0);
+  col = col * (1.0 - torn) + hot * (torn * (1.2 + 0.3 * (uPulse - 0.75)));
+  return col * (0.95 + 0.65 * uEnergy);
+}
+
+// The field's lines are thinner than a character, so (like before) it's averaged over the
+// cell rather than read at one point, which would print them as a regular dotted grid.
+vec3 fieldAround(vec2 uv) {
+  vec2 cellUV = uCellSize / uCoverSize;
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < 4; j++) {
+      vec2 art = BALL + (uv + cellUV * (vec2(float(i), float(j)) + 0.5 - vec2(1.0, 2.0)) / vec2(2.0, 4.0) - BALL_UV) * ART_PER_UV;
+      sum += fieldAt(art.x, art.y);
+    }
+  }
+  return sum / 8.0;
 }
 
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
-  vec3 colour = coverAt((fromTop - uCoverOrigin) / uCoverSize);
-  float lum = clamp((dot(colour, vec3(0.299, 0.587, 0.114)) - 0.1) * 1.6, 0.0, 1.0);
+  vec2 uv = (fromTop - uCoverOrigin) / uCoverSize;
+
+  // the cover shows through in the middle, feathered off before its edges, and before its
+  // top where the title is
+  float inCover = smooth01(min(uv.x, 1.0 - uv.x) / 0.15) * smooth01((1.0 - uv.y) / 0.12) * smooth01((uv.y - 0.12) / 0.1);
+  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(fieldAround(uv), coverAt(uv), inCover);
+
+  float lum = clamp((dot(colour, vec3(0.299, 0.587, 0.114)) / COVER_GAIN - 0.1) * 1.6, 0.0, 1.0);
   float step = min(floor(lum * uRampLength), uRampLength - 1.0);
-  outCell = vec4(min(colour * 1.7, 1.0), step / 255.0);
+  outCell = vec4(min(colour, 1.0), step / 255.0);
 }
 `;
 

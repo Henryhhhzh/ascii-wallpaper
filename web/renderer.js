@@ -1,8 +1,5 @@
-// The cover is scaled to fill the screen's width (like the old full-screen field) and the
-// top of it, which holds the title text, is cropped off. Like the reference conversion,
-// it's about 250 characters across the cover, characters roughly twice as tall as wide.
-const COLUMNS_ACROSS_COVER = 250;
-const COVER_VIEW_TOP = 0.14;
+// The whole cover fills the screen's height, centred; the old field carries on either side.
+const ROWS_PER_SCREEN = 162 / 1.85;
 const CHAR_ASPECT = 1.85;
 // Characters from darkest (sparse) to brightest (dense), as image-to-ASCII converters use.
 const GLYPHS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
@@ -74,9 +71,10 @@ function buildSurface() {
   canvas.width = width;
   canvas.height = height;
 
-  const coverSize = Math.max(width, height);
-  const cellW = Math.max(Math.round(coverSize / COLUMNS_ACROSS_COVER), 4);
-  const cellH = Math.round(cellW * CHAR_ASPECT);
+  const coverSize = height;
+  const coverOrigin = [(width - coverSize) / 2, 0];
+  const cellH = Math.max(Math.round(height / ROWS_PER_SCREEN), 8);
+  const cellW = Math.round(cellH / CHAR_ASPECT);
   const cols = Math.ceil(width / cellW);
   const rows = Math.ceil(height / cellH);
 
@@ -89,8 +87,7 @@ function buildSurface() {
 
   return {
     width, height, cellW, cellH, cols, rows, cellTexture, cellTarget,
-    coverSize,
-    coverOrigin: [(width - coverSize) / 2, -Math.min(COVER_VIEW_TOP * coverSize, coverSize - height)],
+    coverSize, coverOrigin,
     atlas: buildAtlas(cellW, cellH),
   };
 }
