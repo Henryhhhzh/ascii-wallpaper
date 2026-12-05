@@ -108,6 +108,30 @@ vec3 ballColour(vec2 b) {
   return vec3(0.26) * (0.3 + 0.7 * diffuse) + chrome * 0.6 + vec3(0.9) * (keyLight + rimLight);
 }
 
+// How the ball sits sunk in the surface (replicated from the reference video's frames):
+// below the waterline, and in a pool around its base, the surface is still and drawn as
+// flat horizontal ripples; a dark cap with a few ripples sits just in front of (above) it;
+// pink splashes sit at the waterline and where the red line hits.
+const float WATERLINE = 0.55;
+
+float hash2(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+
+// 1 on the two middle dot-rows of a character row (so the cell becomes '-'), in broken dashes
+float ripple(ivec2 cell, float X, float density) {
+  int row = cell.y % 4;
+  if (row != 1 && row != 2) return 0.0;
+  float textRow = float(cell.y / 4);
+  float dash = hash2(vec2(textRow, floor(X / 45.0 + textRow * 0.37)));
+  return dash < density ? 1.0 : 0.0;
+}
+
+bool inSplash(vec2 rel) {
+  vec2 a = (rel - vec2(-0.90, 0.55)) / vec2(0.18, 0.12);
+  vec2 c = (rel - vec2(0.86, 0.55)) / vec2(0.16, 0.12);
+  vec2 top = (rel - vec2(-0.30, -0.98)) / vec2(0.28, 0.10);
+  return dot(a, a) < 1.0 || dot(c, c) < 1.0 || dot(top, top) < 1.0;
+}
+
 // Shockwaves: on each audio hit a ring leaves the ball and travels out across the field,
 // shoving the lines aside and lighting them up as it passes.
 float shockwave(float dist) {
@@ -164,14 +188,37 @@ void main() {
   col *= 0.95 + 0.4 * uEnergy;
   col += vec3(1.0, 0.7, 0.95) * min(wave, 1.2) * line * dome * 0.9;
 
-  // (from the reference video) a dark gap where the lines part around the ball
-  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0);
+  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 1.0) / 4.0);
   line *= gap;
   col *= gap;
 
   vec2 b = (vec2(X, Y) - BALL) / R;
-  if (dot(b, b) < 1.0) {
-    outDot = vec4(clamp(ballColour(b) * (0.95 + 0.5 * uEnergy), 0.0, 1.0), 0.5);
+  bool inBall = dot(b, b) < 1.0;
+  float pump = 0.95 + 0.5 * uEnergy;
+
+  if (inSplash(b)) {
+    outDot = vec4(clamp(PINK * 1.1 * pump, 0.0, 1.0), 0.5);
+    return;
+  }
+
+  vec2 pool = vec2(b.x / 1.45, (b.y - 0.78) / 0.42);
+  bool inPool = dot(pool, pool) < 1.0 && (!inBall || b.y > WATERLINE);
+  if (inPool) {
+    float closeness = 1.0 - dot(pool, pool);
+    vec3 still = mix(vec3(0.30, 0.26, 0.38), vec3(0.72, 0.68, 0.80), closeness) * pump;
+    outDot = ripple(cell, X, 0.55 + 0.4 * closeness) > 0.5 ? vec4(still, 0.85) : vec4(0.0);
+    return;
+  }
+
+  if (inBall) {
+    outDot = vec4(clamp(ballColour(b) * pump, 0.0, 1.0), 0.5);
+    return;
+  }
+
+  vec2 cap = vec2(b.x / 0.95, (b.y + 1.0) / 0.40);
+  if (dot(cap, cap) < 1.0) {
+    vec3 dim = vec3(0.45, 0.40, 0.55) * pump;
+    outDot = ripple(cell, X, 0.35) > 0.5 ? vec4(dim, 0.85) : vec4(0.0);
     return;
   }
 
@@ -192,6 +239,7 @@ uniform sampler2D uShapeToGlyph;
 uniform float uRampStart;
 uniform float uRampLength;
 uniform float uDotGlyph;
+uniform float uDashGlyph;
 
 out vec4 outCell;
 
@@ -202,13 +250,18 @@ void main() {
   float count = 0.0;
   vec3 ballSum = vec3(0.0);
   float ballCount = 0.0;
+  vec3 rippleSum = vec3(0.0);
+  float rippleCount = 0.0;
   for (int row = 0; row < 4; row++) {
     for (int col = 0; col < 2; col++) {
       vec4 dotValue = texelFetch(uDotTex, ivec2(cell.x * 2 + col, cell.y * 4 + 3 - row), 0);
       if (dotValue.a > 0.25 && dotValue.a < 0.75) {
         ballSum += dotValue.rgb;
         ballCount += 1.0;
-      } else if (dotValue.a > 0.75) {
+      } else if (dotValue.a > 0.75 && dotValue.a < 0.95) {
+        rippleSum += dotValue.rgb;
+        rippleCount += 1.0;
+      } else if (dotValue.a > 0.95) {
         shape |= 1 << (row * 2 + col);
         sum += dotValue.rgb;
         count += 1.0;
@@ -220,6 +273,10 @@ void main() {
     float lum = max(colour.r, max(colour.g, colour.b));
     float step = min(floor(lum * uRampLength), uRampLength - 1.0);
     outCell = vec4(colour, (uRampStart + step) / 255.0);
+    return;
+  }
+  if (rippleCount > 0.0) {
+    outCell = vec4(rippleSum / rippleCount, uDashGlyph / 255.0);
     return;
   }
   if (count == 0.0) {

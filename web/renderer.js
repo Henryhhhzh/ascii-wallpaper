@@ -218,6 +218,7 @@ function drawCells() {
   gl.uniform1f(uniforms.uRampStart, STROKES.length);
   gl.uniform1f(uniforms.uRampLength, RAMP.length);
   gl.uniform1f(uniforms.uDotGlyph, GLYPHS.indexOf("."));
+  gl.uniform1f(uniforms.uDashGlyph, GLYPHS.indexOf("-"));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
