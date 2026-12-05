@@ -135,6 +135,33 @@ bool isMetal(vec2 uv) {
       && dot(here, vec3(0.333)) > 0.1;
 }
 
+// smooth random bumps (value noise), -1 to 1, about one bump per unit
+float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float bottom = mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x);
+  float top = mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x);
+  return mix(bottom, top, f.y) * 2.0 - 1.0;
+}
+
+// A slow, irregular drift so the liquid is never moving in one regular wave: two layers of
+// bumps, read along a circle through the noise that goes round once per loop, so it repeats
+// seamlessly. x = across the stripes, y = along them.
+const float DRIFT_SCALE = 220.0;
+const float DRIFT_ACROSS = 4.0;
+const float DRIFT_ALONG = 3.0;
+
+vec2 drift(vec2 art) {
+  float k = TAU * uTime / LOOP;
+  vec2 orbit = vec2(cos(k), sin(k)) * 1.5;
+  vec2 q = art / DRIFT_SCALE;
+  float across = valueNoise(q + orbit) + 0.5 * valueNoise(q * 2.1 - orbit + 7.3);
+  float along = valueNoise(q + orbit + 19.1) + 0.5 * valueNoise(q * 2.1 + orbit + 3.7);
+  return vec2(across * DRIFT_ACROSS, along * DRIFT_ALONG);
+}
+
 vec2 displacement(vec2 uv) {
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
   vec2 fromBall = art - BALL;
@@ -146,7 +173,13 @@ vec2 displacement(vec2 uv) {
   // the tail wanders from side to side as it flows away, like the old channel's snake
   vec2 frame = ballFrame(art);
   p += 26.0 * sin(TAU * (frame.x - SPEED * uTime) / 510.0) * tailBand(frame);
-  vec2 shift = vec2(p, 0.0);
+  // the push moves a stripe sideways by p; liquid bulges across its stripes rather than
+  // sliding along them, so the same move is made straight across the stripe here
+  vec2 alongStripe = normalize(art - vec2(VX, VY));
+  vec2 acrossStripe = vec2(-alongStripe.y, alongStripe.x);
+  vec2 shift = acrossStripe * (p * acrossStripe.x);
+  vec2 wander = drift(art);
+  shift += acrossStripe * wander.x + alongStripe * wander.y;
 
   // the liquid licking round the ball's lower half: waves rolling around its rim, rising
   // and falling against it, stronger on each hit
