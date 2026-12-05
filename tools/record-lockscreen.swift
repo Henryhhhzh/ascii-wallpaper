@@ -4,10 +4,15 @@
 //   swift tools/record-lockscreen.swift web out.mov preview    -> PNGs of a few frames instead
 import AppKit
 import AVFoundation
+import VideoToolbox
 import WebKit
 
-let FPS = 30
-let BITRATE = 24_000_000
+// matches Apple's own aerial videos, which the lock screen's player expects:
+// 4K, 240 fps, 10-bit HEVC tagged as Rec. 709 / sRGB
+let PIXEL_W = 3840
+let PIXEL_H = 2160
+let FPS = 240
+let BITRATE = 40_000_000
 
 let args = CommandLine.arguments
 let webDir = URL(fileURLWithPath: args[1]).standardizedFileURL
@@ -17,14 +22,14 @@ let isPreview = args.count > 3
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
-let screen = NSScreen.main!
-let scale = screen.backingScaleFactor
-let pixelW = Int(screen.frame.width * scale)
-let pixelH = Int(screen.frame.height * scale)
+let scale = NSScreen.main!.backingScaleFactor
+let pixelW = PIXEL_W
+let pixelH = PIXEL_H
+let pageFrame = NSRect(x: 0, y: 0, width: CGFloat(PIXEL_W) / scale, height: CGFloat(PIXEL_H) / scale)
 
-let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+let window = NSWindow(contentRect: pageFrame, styleMask: .borderless, backing: .buffered, defer: false)
 window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-let webView = WKWebView(frame: screen.frame)
+let webView = WKWebView(frame: pageFrame)
 window.contentView = webView
 window.orderBack(nil)
 
@@ -69,7 +74,16 @@ func record(loop: Double) {
     AVVideoCodecKey: AVVideoCodecType.hevc,
     AVVideoWidthKey: pixelW,
     AVVideoHeightKey: pixelH,
-    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: BITRATE],
+    AVVideoCompressionPropertiesKey: [
+      AVVideoAverageBitRateKey: BITRATE,
+      AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
+      AVVideoExpectedSourceFrameRateKey: FPS,
+    ],
+    AVVideoColorPropertiesKey: [
+      AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+      AVVideoTransferFunctionKey: "IEC_sRGB",
+      AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+    ],
   ])
   let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -101,7 +115,7 @@ func record(loop: Double) {
       CVPixelBufferUnlockBaseAddress(pixels, [])
       while !input.isReadyForMoreMediaData { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
       adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(FPS)))
-      if i % 100 == 0 { print("frame \(i)/\(frameCount)") }
+      if i % 1000 == 0 { print("frame \(i)/\(frameCount)") }
       next(i + 1)
     }
   }

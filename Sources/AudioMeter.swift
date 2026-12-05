@@ -1,66 +1,91 @@
-import AVFoundation
-import ScreenCaptureKit
+import AudioToolbox
+import CoreAudio
+import Foundation
 
-// Captures whatever the Mac is playing (system audio, not the mic) and reports
-// overall loudness, bass loudness and treble loudness for each chunk of samples.
-final class AudioMeter: NSObject, SCStreamOutput, SCStreamDelegate {
-    private static let sampleRate = 48_000.0
+// Listens to whatever the Mac is playing (system audio, not the mic) through a Core Audio
+// process tap, which only needs the "System Audio Recording Only" permission rather than
+// screen recording. Reports overall loudness, bass loudness and treble loudness for each
+// chunk of samples.
+//
+// A tap can't be read directly: it has to be wrapped in a private "aggregate device" (a
+// virtual audio device), and we read from that device like any other input.
+final class AudioMeter {
     private static let bassCutoff = 150.0
     private static let trebleCutoff = 3_000.0
 
     private let queue = DispatchQueue(label: "audio-meter")
-    private var stream: SCStream?
+    private let onLevels: (Float, Float, Float) -> Void
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var deviceID = AudioObjectID(kAudioObjectUnknown)
+    private var procID: AudioDeviceIOProcID?
     private var bassLowpass: Float = 0
     private var trebleLowpass: Float = 0
-    private let onLevels: (Float, Float, Float) -> Void
 
     init(onLevels: @escaping (Float, Float, Float) -> Void) {
         self.onLevels = onLevels
     }
 
+    struct CoreAudioError: Error {
+        let step: String
+        let status: OSStatus
+    }
+
+    private static func check(_ status: OSStatus, _ step: String) throws {
+        if status != noErr { throw CoreAudioError(step: step, status: status) }
+    }
+
     func start() async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else { return }
+        let tap = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        tap.isPrivate = true
+        tap.muteBehavior = .unmuted
+        try Self.check(AudioHardwareCreateProcessTap(tap, &tapID), "create tap")
 
-        let config = SCStreamConfiguration()
-        config.capturesAudio = true
-        config.excludesCurrentProcessAudio = true
-        config.sampleRate = Int(Self.sampleRate)
-        config.channelCount = 1
-        config.width = 2
-        config.height = 2
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        let device: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "ASCII Wallpaper Listener",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tap.uuid.uuidString]],
+        ]
+        try Self.check(AudioHardwareCreateAggregateDevice(device as CFDictionary, &deviceID), "create device")
 
-        let filter = SCContentFilter(display: display, excludingWindows: [])
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
-        self.stream = stream
+        let format = try tapFormat()
+        let channels = Int(format.mChannelsPerFrame)
+        let sampleRate = format.mSampleRate
+        try Self.check(AudioDeviceCreateIOProcIDWithBlock(&procID, deviceID, queue) { [weak self] _, input, _, _, _ in
+            self?.read(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)), channels: channels, sampleRate: sampleRate)
+        }, "create reader")
+        try Self.check(AudioDeviceStart(deviceID, procID), "start")
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        NSLog("Audio capture stopped: \(error.localizedDescription). Restarting in 3s.")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            Task { try? await self.start() }
-        }
+    private func tapFormat() throws -> AudioStreamBasicDescription {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioTapPropertyFormat,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        try Self.check(AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &format), "read format")
+        return format
     }
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio else { return }
-        try? buffer.withAudioBufferList { buffers, _ in
-            guard let first = buffers.first, let data = first.mData else { return }
-            let count = Int(first.mDataByteSize) / MemoryLayout<Float>.size
-            analyze(UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: count))
+    // the tap gives interleaved float samples (left, right, left, right...); average them to mono
+    private func read(_ buffers: UnsafeMutableAudioBufferListPointer, channels: Int, sampleRate: Double) {
+        guard let first = buffers.first, let data = first.mData, channels > 0 else { return }
+        let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self),
+                                          count: Int(first.mDataByteSize) / MemoryLayout<Float>.size)
+        let mono = stride(from: 0, to: samples.count - channels + 1, by: channels).map { frame in
+            (0..<channels).reduce(Float(0)) { $0 + samples[frame + $1] } / Float(channels)
         }
+        analyze(mono, sampleRate: sampleRate)
     }
 
     // One-pole low-pass filters split the signal into bands without needing an FFT:
     // the low-passed signal is the bass, and (signal - low-passed signal) is the treble.
-    private func analyze(_ samples: UnsafeBufferPointer<Float>) {
+    private func analyze(_ samples: [Float], sampleRate: Double) {
         guard !samples.isEmpty else { return }
-        let bassAlpha = Float(1 - exp(-2 * .pi * Self.bassCutoff / Self.sampleRate))
-        let trebleAlpha = Float(1 - exp(-2 * .pi * Self.trebleCutoff / Self.sampleRate))
+        let bassAlpha = Float(1 - exp(-2 * .pi * Self.bassCutoff / sampleRate))
+        let trebleAlpha = Float(1 - exp(-2 * .pi * Self.trebleCutoff / sampleRate))
 
         var levelSum: Float = 0, bassSum: Float = 0, trebleSum: Float = 0
         for x in samples {
