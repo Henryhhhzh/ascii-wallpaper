@@ -5,7 +5,6 @@ const ART_VIEW_HEIGHT = 1080;
 const ART_CENTRE_X = 540;
 const ART_PX_PER_DOT = 5.8;
 const BLOOM = 0.3;
-const BLOOM_PUMP = 2.5;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.
 const STROKES = " .-_|/\\<>";
 const RAMP = ".:-=+*#%@";
@@ -170,22 +169,13 @@ window.addEventListener("resize", () => { surface = buildSurface(); });
 let audio = createAudioState();
 let lastTime = performance.now() / 1000;
 
-function rippleUniform(ripples, now) {
-  const data = new Float32Array(8);
-  ripples.forEach((r, i) => {
-    data[i * 2] = now - r.start;
-    data[i * 2 + 1] = r.strength;
-  });
-  return data;
-}
-
 function bindTexture(unit, texture, location) {
   gl.activeTexture(gl.TEXTURE0 + unit);
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.uniform1i(location, unit);
 }
 
-function drawDots(time, now) {
+function drawDots(time) {
   const { program, uniforms } = dotPass;
   gl.useProgram(program);
   gl.bindFramebuffer(gl.FRAMEBUFFER, surface.dotTarget);
@@ -196,8 +186,8 @@ function drawDots(time, now) {
   gl.uniform1f(uniforms.uTime, time);
   gl.uniform1f(uniforms.uKick, kickFrom(audio));
   gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
-  gl.uniform1f(uniforms.uEnergy, audio.energy);
-  gl.uniform2fv(uniforms["uRipples[0]"], rippleUniform(audio.ripples, now));
+  gl.uniform1f(uniforms.uJump, audio.height);
+  gl.uniform1f(uniforms.uLift, audio.lift);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindTexture(gl.TEXTURE_2D, surface.dotTexture);
   gl.generateMipmap(gl.TEXTURE_2D);
@@ -228,7 +218,7 @@ function drawScreen() {
   gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
   gl.uniform1f(uniforms.uDotPitch, surface.pitch);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
-  gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
+  gl.uniform1f(uniforms.uBloom, BLOOM);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -238,7 +228,7 @@ function frame() {
   lastTime = now;
 
   audio = updateAudio(audio, now, dt);
-  drawDots(now % (32 * BEAT_SECONDS), now);
+  drawDots(now % (32 * BEAT_SECONDS));
   drawCells();
   drawScreen();
   requestAnimationFrame(frame);

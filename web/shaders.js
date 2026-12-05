@@ -15,8 +15,8 @@ uniform float uArtPerDot;
 uniform float uTime;
 uniform float uKick;
 uniform float uPulse;
-uniform float uEnergy;
-uniform vec2 uRipples[4];
+uniform float uJump;
+uniform float uLift;
 
 out vec4 outDot;
 
@@ -102,27 +102,21 @@ vec3 ballColour(vec2 b) {
   return vec3(0.26) * (0.3 + 0.7 * diffuse) + chrome * 0.6 + vec3(0.9) * (keyLight + rimLight);
 }
 
-// Shockwaves: on each audio hit a ring leaves the ball and travels out across the field,
-// shoving the lines aside and lighting them up as it passes.
-float shockwave(float dist) {
-  float total = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float age = uRipples[i].x;
-    float strength = uRipples[i].y;
-    float ring = (dist - R - age * 900.0) / (35.0 + age * 60.0);
-    total += strength * exp(-ring * ring) * exp(-age * 2.2);
-  }
-  return total;
-}
+// How strongly a spot on the field is dragged along when the ball jumps:
+// fully right around the ball, fading out a few hundred pixels away.
+const float FOLLOW_REACH = 330.0;
 
 void main() {
   ivec2 cell = ivec2(int(gl_FragCoord.x), int(uDots.y - 1.0 - floor(gl_FragCoord.y)));
   float X = uOrigin.x + (float(cell.x) + 0.5) * uArtPerDot;
   float Y = uOrigin.y + (float(cell.y) + 0.5) * uArtPerDot;
 
-  float wave = shockwave(length(vec2(X - BALL.x, (Y - BALL.y) * 1.6)));
-  Field F = field(X, Y, uTime);
-  F.w += wave * 22.0 * sign(X - BALL.x) / (Y - VY);
+  // The ball jumps straight up by uJump. The currents follow it on a spring (uLift):
+  // each spot samples the field from further down, so the lines near the ball stretch up after it.
+  vec2 ballPos = BALL - vec2(0.0, uJump);
+  vec2 fromBall = vec2(X - BALL.x, (Y - BALL.y) * 1.6) / FOLLOW_REACH;
+  float Yf = Y + uLift * exp(-dot(fromBall, fromBall));
+  Field F = field(X, Yf, uTime);
   float f = fract(F.w * K);
   float line = smooth01((0.30 - abs(f - 0.5)) / 0.07);
 
@@ -143,7 +137,7 @@ void main() {
 
   // the one red line, running down to the ball
   float mine = smooth01((0.40 - abs(F.w - F.wb) * K) / 0.08);
-  float above = Y < BALL.y ? 1.0 : 0.0;
+  float above = Yf < BALL.y ? 1.0 : 0.0;
   line = max(line, mine * above * dome);
   mine *= above;
   col = col * (1.0 - mine) + RED * (mine * dome * uPulse * 1.3);
@@ -155,17 +149,17 @@ void main() {
   col = col * (1.0 - torn) + hot * (torn * (1.2 + 0.3 * (uPulse - 0.75)));
   line = max(line, torn);
 
-  // the whole field pumps with the music, and shockwaves flare pink-white as they pass
-  col *= 0.95 + 0.65 * uEnergy;
-  col += vec3(1.0, 0.7, 0.95) * min(wave, 1.2) * line * dome * 0.9;
+  // shadow left on the field under the ball while it's in the air
+  vec2 underBall = vec2(X - BALL.x, (Y - BALL.y) * 2.2) / (R * 1.1);
+  col *= 1.0 - 0.75 * smooth01(uJump / 40.0) * exp(-dot(underBall, underBall));
 
-  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0);
+  float gap = smooth01((length(vec2(X, Y) - ballPos) - R - 4.0) / 10.0);
   line *= gap;
   col *= gap;
 
-  vec2 b = (vec2(X, Y) - BALL) / R;
+  vec2 b = (vec2(X, Y) - ballPos) / R;
   if (dot(b, b) < 1.0) {
-    outDot = vec4(clamp(ballColour(b) * (0.95 + 0.5 * uEnergy), 0.0, 1.0), 0.5);
+    outDot = vec4(clamp(ballColour(b), 0.0, 1.0), 0.5);
     return;
   }
 
