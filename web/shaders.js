@@ -139,7 +139,7 @@ void main() {
   float line = smooth01((0.30 - abs(f - 0.5)) / 0.07);
 
   // the field fills the frame, fading into purple haze in the top-right corner
-  float haze = smooth01((X - 450.0 - 1.5 * Y) / 450.0);
+  float haze = smooth01((X - 800.0 - 1.2 * Y) / 500.0);
   float dome = 1.0 - haze;
   float light = smooth01((1250.0 - X - 0.45 * Y) / 800.0);
   vec3 faint = mix(PURPLE, HAZE, haze) * dome * 0.35;

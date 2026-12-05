@@ -1,9 +1,10 @@
-// The cover is a 1080x1080 square. To fill a wide screen we keep its vertical framing
-// and let the field extend sideways.
-const ART_VIEW_TOP = 0;
-const ART_VIEW_HEIGHT = 1080;
+// The cover is a 1080x1080 square, centred on screen. ZOOM_OUT shows more of the field
+// around it (smaller ball and lines) while keeping the characters the same size.
+const ZOOM_OUT = 1.39;
+const ART_VIEW_HEIGHT = 1080 * ZOOM_OUT;
+const ART_VIEW_TOP = 540 - ART_VIEW_HEIGHT / 2;
 const ART_CENTRE_X = 540;
-const ART_PX_PER_DOT = 5.8;
+const ART_PX_PER_DOT = 5.8 * ZOOM_OUT;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.
