@@ -234,37 +234,6 @@ vec3 fieldAround(vec2 uv) {
   return sum / 8.0;
 }
 
-// Where the line of liquid through this point (all the lines run towards the vanishing point,
-// up and to the left) meets the edge of the cover square, and how far away that is. Used to
-// carry the cover's own lines on out into the background, so they line up at the edge.
-vec2 coverEdgeAlongLine(vec2 uv, out float away) {
-  vec2 vanish = BALL_UV + (vec2(VX, VY) - BALL) / ART_PER_UV;
-  vec2 d = vanish - uv;
-  vec2 t1 = (vec2(0.0) - uv) / d;
-  vec2 t2 = (vec2(1.0) - uv) / d;
-  float tEnter = max(min(t1.x, t2.x), min(t1.y, t2.y));
-  float tExit = min(max(t1.x, t2.x), max(t1.y, t2.y));
-  if (tEnter > tExit) {
-    away = 1e3;
-    return uv;
-  }
-  float t = tEnter > 0.0 ? tEnter : (tExit < 0.0 ? tExit : 0.0);
-  away = abs(t) * length(d);
-  return clamp(uv + t * d, 0.004, 0.996);
-}
-
-// The background: the old field, but right next to the cover it carries on the cover's lines,
-// fading into the field over a short distance.
-const float CARRY_DISTANCE = 0.12;
-
-vec3 background(vec2 uv) {
-  vec3 field = fieldAround(uv);
-  float away;
-  vec2 edge = coverEdgeAlongLine(uv, away);
-  float carry = exp(-away / CARRY_DISTANCE);
-  return carry > 0.01 ? mix(field, coverAt(edge), carry) : field;
-}
-
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
@@ -272,7 +241,7 @@ void main() {
 
   // the whole cover square shows, its edges softened just slightly into the field
   float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
-  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
+  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(fieldAround(uv), coverAt(uv), inCover);
 
   // characters are picked from the brightness without the music's pump, so the music makes
   // them glow brighter (as before) rather than turning them all into dense '$'
