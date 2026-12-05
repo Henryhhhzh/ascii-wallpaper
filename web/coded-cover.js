@@ -194,22 +194,23 @@ vec2 restStripes(vec2 uv) {
   return vec2(w * STRIPE_DENSITY + STRIPE_OFFSET + marbleAt(uv) + STRIPE_WAVER * valueNoise(uv * 110.0), 0.0);
 }
 
-// How far the currents (currents.js) have pushed the stripes here, in stripes, over the area
-// they cover. While the lock-screen recording loops, it fades from one run of them to another.
+// How far the currents (currents.js) have pushed the stripes here, in stripes (x), and carried
+// the liquid, in squares (yz), over the area they cover. While the lock-screen recording
+// loops, it fades from one run of them to another.
 uniform sampler2D uCurrents;
 uniform sampler2D uCurrentsNext;
 uniform float uCurrentsFade;
 uniform vec4 uCurrentsArea;
 
-float pushedAt(vec2 uv) {
+vec3 currentsAt(vec2 uv) {
   vec2 at = (uv - uCurrentsArea.xy) / (uCurrentsArea.zw - uCurrentsArea.xy);
-  return mix(texture(uCurrents, at).r, texture(uCurrentsNext, at).r, uCurrentsFade);
+  return mix(texture(uCurrents, at).xyz, texture(uCurrentsNext, at).xyz, uCurrentsFade);
 }
 
 // which stripe the liquid here is on now, and how fine the cover's stripes are there
 vec2 liquidStripes(vec2 uv) {
   vec2 rest = restStripes(uv);
-  return vec2(rest.x + pushedAt(uv), rest.y);
+  return vec2(rest.x + currentsAt(uv).x, rest.y);
 }
 
 Stripe liquidStripe(vec2 uv, out float fineness) {
@@ -374,7 +375,8 @@ vec4 tailAt(vec2 uv, out float rim) {
 vec3 codedCoverAt(vec2 uv) {
   vec3 colour = liquidAt(uv);
   float rim;
-  vec4 hot = tailAt(uv, rim);
+  // the tail floats in the liquid, so the currents carry it about too
+  vec4 hot = tailAt(uv - currentsAt(uv).yz, rim);
   colour *= 1.0 - 0.85 * rim;
   colour = mix(colour, hot.rgb, hot.a);
   vec4 red = redLineAt(uv);

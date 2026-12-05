@@ -10,7 +10,8 @@
 // returning to rest.
 //
 // It runs on a grid over the whole screen. What the cell pass reads is "pushed": how far the
-// stripes have been pushed at each point, in stripes.
+// stripes have been pushed at each point, in stripes, and how far the liquid there has been
+// carried, in squares (for things floating in it).
 
 const CURRENTS_CELLS_PER_SQUARE = 128;
 const CURRENTS_LONGEST_STEP = 1 / 30;
@@ -131,16 +132,17 @@ const CURRENTS_PASSES = {
 
   // The pushes carried downstream by the current and the liquid's motion, plus the new push
   // from the liquid's own motion across the resting stripes, settling back a little. In the
-  // ball they're cleared: liquid comes out behind it unpushed.
+  // ball they're cleared: liquid comes out behind it unpushed. (x: pushed, yz: carried)
   movePushed: `void main() {
     vec2 p = here(), uv = sceneAt(p);
     vec2 motion = texture(uVelocity, p).xy;
     vec2 from = placeOf(uv - (current(uv) + motion) * uStep);
     bool onGrid = all(greaterThanEqual(from, vec2(0.0))) && all(lessThanEqual(from, vec2(1.0)));
-    float pushed = onGrid ? texture(uPushed, from).x : 0.0;
-    pushed -= dot(motion, texture(uRestSlope, p).xy) * uStep;
-    pushed *= exp(-SETTLING * uStep);
-    outCell = vec4(length(inBall(uv)) < 1.0 ? 0.0 : pushed, 0.0, 0.0, 1.0);
+    vec3 before = onGrid ? texture(uPushed, from).xyz : vec3(0.0);
+    float pushed = before.x - dot(motion, texture(uRestSlope, p).xy) * uStep;
+    vec2 carried = before.yz + motion * uStep;
+    vec3 after = vec3(pushed, carried) * exp(-SETTLING * uStep);
+    outCell = vec4(length(inBall(uv)) < 1.0 ? vec3(0.0) : after, 1.0);
   }`,
 };
 
@@ -175,7 +177,7 @@ function createCurrents(area, time) {
   return {
     area, width, height, time,
     velocity: createSwappingField(width, height, gl.RG16F),
-    pushed: createSwappingField(width, height, gl.R16F),
+    pushed: createSwappingField(width, height, gl.RGBA16F),
     pressure: createSwappingField(width, height, gl.R16F),
     divergence: createField(width, height, gl.R16F),
     curl: createField(width, height, gl.R16F),
