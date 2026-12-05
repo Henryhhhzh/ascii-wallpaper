@@ -121,16 +121,22 @@ float tailBand(vec2 frame) {
   return smooth01((frame.x - 60.0) / 60.0) * smooth01((90.0 - abs(frame.y)) / 40.0);
 }
 
+// Whether this spot of the cover is the ball's own metal, rather than the liquid lapped over
+// its lower edge. Told apart by colour: the metal is grey and not too dark, the liquid lilac
+// or black.
+bool isMetal(vec2 uv) {
+  vec3 here = textureLod(uCover, uv, 0.0).rgb;
+  return length(uv - BALL_UV) < R_UV
+      && max(here.r, max(here.g, here.b)) - min(here.r, min(here.g, here.b)) < 0.1
+      && dot(here, vec3(0.333)) > 0.1;
+}
+
 vec2 displacement(vec2 uv) {
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
   vec2 fromBall = art - BALL;
   float dist = length(fromBall);
-  // the ball's own metal stays solid; the liquid lapped over its lower edge still moves.
-  // Told apart by colour: the metal is grey and not too dark, the liquid lilac or black.
-  vec3 here = textureLod(uCover, uv, 0.0).rgb;
-  bool metal = dist < R && max(here.r, max(here.g, here.b)) - min(here.r, min(here.g, here.b)) < 0.1
-            && dot(here, vec3(0.333)) > 0.1;
-  if (metal) return vec2(0.0);
+  // the ball's own metal stays solid; the liquid lapped over its lower edge still moves
+  if (isMetal(uv)) return vec2(0.0);
 
   float p = push(art.x, art.y, uTime, 0.0);
   // the tail wanders from side to side as it flows away, like the old channel's snake
@@ -168,7 +174,7 @@ vec3 coverAt(vec2 uv) {
   vec2 frame = ballFrame(BALL + (uv - BALL_UV) * ART_PER_UV);
   float molten = smooth01((c.r - c.b - 0.5) / 0.4) * tailBand(frame);
   c *= 1.0 + 0.5 * molten * sin(TAU * (frame.x - SPEED * uTime) / 120.0);
-  bool onBall = length(uv - BALL_UV) < R_UV;
+  bool onBall = isMetal(uv);
   c *= onBall ? 0.95 + 0.5 * uEnergy : 0.95 + 0.65 * uEnergy;
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
   float lineHere = smooth01((dot(c, vec3(0.299, 0.587, 0.114)) - 0.25) / 0.3);
