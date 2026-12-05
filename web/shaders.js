@@ -49,7 +49,7 @@ float wiggle(float n, float flow) {
 
 struct Field { float w; float wb; float behind; float sheen; float along; };
 
-Field field(float X, float Y, float t, float shove) {
+Field field(float X, float Y, float t) {
   float k = TAU * t / LOOP;
   float w = (X - VX) / (Y - VY) + 0.035 * pow((Y - 300.0) / ART_H, 2.0);
   float s = 1000.0 / (Y - VY);
@@ -66,18 +66,23 @@ Field field(float X, float Y, float t, float shove) {
   // the ball shoves lines out of its way, then they close back in behind it
   float reach = max(along < 0.0 ? r : length(vec2(across, along * 1.9)), R);
   float clear = across * (1.0 - pow(R / reach, 2.0));
-  float push = shove * uKick * 1.28 * (clear - across);
+  float push = uKick * 1.28 * (clear - across);
 
   float flow = along - SPEED * t;
   float chan = 0.55 + 0.35 * smooth01(along / 500.0);
 
   // behind it the lines are stirred up, each wiggling to its own rhythm
-  float v = smooth01((along + 30.0) / 80.0) * smooth01((along * 0.45 + R * 0.7 - abs(across)) / 60.0);
+  // the stirred-up wake, feathered wide at its edges so it fades into the still liquid
+  float v = smooth01((along + 30.0) / 160.0) * smooth01((along * 0.45 + R * 0.7 - abs(across) + 120.0) / 320.0);
   float lane = (w - wb) * K - 0.5;
   float i = floor(lane);
   float blend = smooth01(lane - i);
   float marble = wiggle(i, flow) * (1.0 - blend) + wiggle(i + 1.0, flow) * blend;
   push += uKick * 13.0 * v * marble * exp(-max(along - 250.0, 0.0) / 800.0);
+  // and the rest of the surface is never perfectly still: a slow swell that bends all the
+  // lines together, stronger near the wake so the two blend
+  push += (1.0 - v) * (2.0 + 6.0 * smooth01((along * 0.45 + R * 0.7 - abs(across) + 400.0) / 500.0) * smooth01((along + 200.0) / 300.0))
+        * sin(X / 170.0 + Y / 240.0 - k * 2.0 + 0.5 * sin(Y / 90.0 - k));
 
   float snake = 26.0 * sin(TAU * flow / 510.0) * smooth01(along / 150.0);
   w += push / (Y - VY);
@@ -102,10 +107,6 @@ vec3 ballColour(vec2 b) {
   return vec3(0.26) * (0.3 + 0.7 * diffuse) + chrome * 0.6 + vec3(0.9) * (keyLight + rimLight);
 }
 
-// Like the album cover, the ball is sunk into the surface: below this curve (low in the middle,
-// rising at the sides) the surface's lines wrap over the front of it.
-float waterline(float x) { return 0.5 - 0.2 * x * x; }
-
 // Shockwaves: on each audio hit a ring leaves the ball and travels out across the field,
 // shoving the lines aside and lighting them up as it passes.
 float shockwave(float dist) {
@@ -125,16 +126,19 @@ void main() {
   float Y = uOrigin.y + (float(cell.y) + 0.5) * uArtPerDot.y;
 
   float wave = shockwave(length(vec2(X - BALL.x, (Y - BALL.y) * 1.6)));
-  // In front of the ball (below its waterline) the surface isn't shoved aside: like the cover,
-  // the lines carry straight on across it, hiding the ball's sunken bottom.
-  vec2 rel = (vec2(X, Y) - BALL) / R;
-  float below = smooth01((rel.y - waterline(clamp(rel.x, -1.0, 1.0))) / 0.35);
-  float shove = 1.0 - below * smooth01((2.4 - length(rel)) / 1.3);
-  Field F = field(X, Y, uTime, shove);
+  // The surface parts round the front of the ball and closes back in behind it (the
+  // reference's own "reach" ellipse). Where it has closed, it covers the ball: that's the
+  // sunken part, and the edge of that ellipse is the waterline.
+  vec2 toBall = vec2(X, Y) - BALL;
+  vec2 ahead = normalize(BALL - vec2(VX, VY));
+  float alongB = dot(toBall, ahead);
+  float acrossB = toBall.x * ahead.y - toBall.y * ahead.x;
+  float closing = length(vec2(acrossB, max(alongB, 0.0) * 1.9)) / R;
+  Field F = field(X, Y, uTime);
   F.w += wave * 22.0 * sign(X - BALL.x) / (Y - VY);
   // which way the line runs here, so it can be drawn as hairlines slanted the same way
-  float wRight = field(X + 1.0, Y, uTime, shove).w + wave * 22.0 * sign(X + 1.0 - BALL.x) / (Y - VY);
-  float wDown = field(X, Y + 1.0, uTime, shove).w + wave * 22.0 * sign(X - BALL.x) / (Y + 1.0 - VY);
+  float wRight = field(X + 1.0, Y, uTime).w + wave * 22.0 * sign(X + 1.0 - BALL.x) / (Y - VY);
+  float wDown = field(X, Y + 1.0, uTime).w + wave * 22.0 * sign(X - BALL.x) / (Y + 1.0 - VY);
   float lean = atan(-(wDown - F.w), wRight - F.w);
   lean = lean > 1.5708 ? lean - 3.14159 : (lean < -1.5708 ? lean + 3.14159 : lean);
   float f = fract(F.w * K);
@@ -175,25 +179,29 @@ void main() {
 
   // the dark gap where lines part around the ball, only above the surface: below it the
   // surface meets the ball, which is what makes it look sunk in
-  float gap = max(smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0), below);
+  // the dark gap where lines part round the ball, only at its front: behind, the surface meets it
+  float gap = max(smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0), smooth01((alongB - 0.15 * R) / (0.35 * R)));
   line *= gap;
   col *= gap;
 
   vec2 b = (vec2(X, Y) - BALL) / R;
   float pump = 0.95 + 0.5 * uEnergy;
-  float lip = b.y - waterline(clamp(b.x, -1.0, 1.0));
-  if (abs(b.x) < 1.02 && lip > 0.0 && lip < 0.09) {
-    // the raised lip of surface along the waterline, catching the light
-    float lipLean = atan(-1.0 / (0.4 * b.x + 1e-3));
+  bool covered = alongB > 0.0 && closing > 1.0;
+  if (dot(b, b) < 1.0 && alongB > 0.0 && closing > 1.0 && closing < 1.1) {
+    // the lip of surface where it closes over the ball, catching the light
+    float gx = 2.0 * acrossB * ahead.y + 7.22 * alongB * ahead.x;
+    float gy = -2.0 * acrossB * ahead.x + 7.22 * alongB * ahead.y;
+    float lipLean = atan(-gy, gx);
+    lipLean = lipLean > 1.5708 ? lipLean - 3.14159 : (lipLean < -1.5708 ? lipLean + 3.14159 : lipLean);
     outDot = vec4(clamp(LILAC * 1.1 * pump, 0.0, 1.0), 0.9 + 0.1 * (lipLean / 3.14159 + 0.5));
     return;
   }
-  if (lip > 0.0 && dot(b, b) < 1.0) {
-    // just under the lip the surface is in the ball's shadow
-    col *= 0.45 + 0.55 * smooth01((lip - 0.09) / 0.25);
+  if (dot(b, b) < 1.0 && covered) {
+    // surface lying over the sunken part, shaded by the ball just past the lip
+    col *= 0.45 + 0.55 * smooth01((closing - 1.1) / 0.5);
   } else if (dot(b, b) < 1.0) {
     // a dark contact shadow on the ball just above where the surface meets it
-    float contact = 0.25 + 0.75 * smooth01((waterline(b.x) - b.y) / 0.18);
+    float contact = alongB > 0.0 ? 0.25 + 0.75 * smooth01((1.0 - closing) / 0.2) : 1.0;
     outDot = vec4(clamp(ballColour(b) * contact * pump, 0.0, 1.0), 0.5);
     return;
   }
