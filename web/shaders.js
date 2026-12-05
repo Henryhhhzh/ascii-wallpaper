@@ -178,17 +178,21 @@ void main() {
 
   vec2 b = (vec2(X, Y) - BALL) / R;
   float pump = 0.95 + 0.5 * uEnergy;
-  if (dot(b, b) < 1.0 && b.y > waterline(b.x)) {
-    // the lines wrapping over the front of the ball: arcs that follow the waterline,
-    // drawn as '-' in the middle and '\\' '/' where they curl up at the sides
-    float depth = b.y + 0.45 * b.x * b.x;
-    float wrap = fract(depth * 4.5 - 0.25 * uTime);
+  // Like the cover, the surface wraps around the ball: in front of and around its lower half
+  // the lines turn into arcs that follow the waterline and curl up its sides, carrying on
+  // over the submerged part of the ball itself.
+  float depth = b.y + 0.45 * b.x * b.x;
+  bool underwater = dot(b, b) < 1.0 && b.y > waterline(b.x);
+  float wrapZone = smooth01((1.5 - length(b)) / 0.35) * smooth01((depth - 0.45) / 0.15);
+  if (underwater || (wrapZone > 0.5 && F.behind < 0.3)) {
+    float wrap = fract(depth * 3.75 - 0.25 * uTime);
     float arc = smooth01((0.30 - abs(wrap - 0.5)) / 0.07);
-    float shade = 0.55 + 0.45 * smooth01((depth - 0.55) / 0.35);
-    vec3 arcCol = mix(PURPLE, LILAC, 0.55) * shade * pump;
-    float run = -1.0 / (0.9 * b.x + 1e-4);
-    float kind = abs(run) > 1.2 ? 0.80 : run > 0.0 ? 0.83 : 0.86;
-    outDot = arc > 0.45 ? vec4(clamp(arcCol, 0.0, 1.0), kind) : vec4(0.0);
+    float q2 = clamp((wrap - 0.5) / 0.30, -1.0, 1.0);
+    float shade = underwater ? 0.6 + 0.4 * smooth01((depth - 0.55) / 0.35) : 1.0;
+    vec3 arcCol = mix(PURPLE, LILAC, 0.55) * (0.30 + 0.85 * sqrt(1.0 - q2 * q2)) * shade * pump;
+    float arcLean = atan(-1.0, 0.9 * b.x);
+    arcLean = arcLean < -1.5708 ? arcLean + 3.14159 : arcLean;
+    outDot = arc > 0.45 ? vec4(clamp(arcCol, 0.0, 1.0), 0.9 + 0.1 * (arcLean / 3.14159 + 0.5)) : vec4(0.0);
     return;
   }
   if (dot(b, b) < 1.0) {
@@ -293,12 +297,15 @@ out vec4 outColor;
 // slanted the way the line runs, filling exactly the dots that are on (so edges step blockily).
 float hairlines(vec4 lineDot) {
   if (lineDot.a < 0.875) return 0.0;
+  // angle of the line from vertical (+ leans like '\\'), snapped to 15 degree steps like a font's strokes
   float lean = ((lineDot.a - 0.9) / 0.1 - 0.5) * 3.14159;
-  // snapped to a few fixed slants, like a font's | \\ / strokes, so churned water reads chunky
-  float slope = clamp(floor(tan(lean) / 0.35 + 0.5) * 0.35, -1.05, 1.05);
-  float u = gl_FragCoord.x + slope * gl_FragCoord.y;
-  float across = abs(fract(u / uDotPitch.x) - 0.5) * uDotPitch.x / sqrt(1.0 + slope * slope);
-  return clamp(1.1 - across, 0.0, 1.0);
+  float snapped = floor(lean / 0.2618 + 0.5) * 0.2618;
+  vec2 across = vec2(cos(snapped), sin(snapped));
+  // one stroke per character: steep lines repeat every cell across, flat ones every row down
+  float spacing = abs(across.x) > 0.5 ? uCellSize.x * abs(across.x) : uCellSize.y * 0.5 * abs(across.y);
+  float p = dot(gl_FragCoord.xy, across);
+  float halfWidth = max(uCellSize.x * 0.11, 0.7);
+  return clamp(halfWidth + 0.5 - abs(fract(p / spacing) - 0.5) * spacing, 0.0, 1.0);
 }
 
 void main() {
