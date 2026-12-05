@@ -195,6 +195,10 @@ function drawCells(now) {
   gl.uniform1f(uniforms.uEnergy, audio.energy);
   gl.uniform2fv(uniforms["uRipples[0]"], rippleUniform(audio.ripples, now));
   gl.uniform1f(uniforms.uRampLength, GLYPHS.length);
+  gl.uniform1f(uniforms.uDashGlyph, GLYPHS.indexOf("-"));
+  gl.uniform1f(uniforms.uBackGlyph, GLYPHS.indexOf("\\"));
+  gl.uniform1f(uniforms.uBarGlyph, GLYPHS.indexOf("|"));
+  gl.uniform1f(uniforms.uForwardGlyph, GLYPHS.indexOf("/"));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindTexture(gl.TEXTURE_2D, surface.cellTexture);
   gl.generateMipmap(gl.TEXTURE_2D);
