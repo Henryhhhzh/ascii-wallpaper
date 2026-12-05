@@ -5,8 +5,9 @@ const ART_VIEW_HEIGHT = 1080 * ZOOM_OUT;
 const ART_VIEW_TOP = 540 - ART_VIEW_HEIGHT / 2;
 const ART_CENTRE_X = 540;
 // Each character covers 2x4 dots. Sized from the reference video, where the ball is
-// about 33 characters wide and 15 rows tall (characters are narrow and tall).
-const DOT_W_ART = 3.8;
+// about 15 rows tall; each line is a bundle of 3-4 thin strokes (one per dot column)
+// with a dark gap of about 2 strokes before the next.
+const DOT_W_ART = 3.2;
 const DOT_H_ART = 4.2;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
@@ -14,6 +15,8 @@ const BLOOM_PUMP = 1.2;
 const STROKES = " .-_|/\\<>";
 const RAMP = ".:-=+*#%@";
 const GLYPHS = STROKES + RAMP;
+// Marks a cell whose lines are drawn as hairlines from the dots rather than from a glyph.
+const HATCH_GLYPH = 254;
 const DOTS_X = 2;
 const DOTS_Y = 4;
 
@@ -219,6 +222,7 @@ function drawCells() {
   gl.uniform1f(uniforms.uRampLength, RAMP.length);
   gl.uniform1f(uniforms.uDotGlyph, GLYPHS.indexOf("."));
   gl.uniform1f(uniforms.uDashGlyph, GLYPHS.indexOf("-"));
+  gl.uniform1f(uniforms.uHatchGlyph, HATCH_GLYPH);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -234,6 +238,7 @@ function drawScreen() {
   gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
   gl.uniform2f(uniforms.uDotPitch, surface.pitchX, surface.pitchY);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
+  gl.uniform1f(uniforms.uHatchGlyph, HATCH_GLYPH);
   gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
