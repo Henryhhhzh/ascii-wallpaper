@@ -2,6 +2,8 @@
 // of reading the photo. It's spliced into the cell shader (shaders.js), which then moves and
 // lights it exactly as it does the photo. Every number in here was measured from the cover.
 const IS_CODED = SCENE.cover === "coded";
+// the swirls traced from your copy of the cover, if you've made them (tools/trace-cover.sh)
+const HAS_TRACED_SWIRLS = IS_CODED && SCENE.marbling.traced && typeof TRACED_SWIRLS !== "undefined";
 
 const glslFloat = (n) => (Number.isInteger(n) ? `${n}.0` : `${n}`);
 const glslVec2 = ([x, y]) => `vec2(${glslFloat(x)}, ${glslFloat(y)})`;
@@ -16,6 +18,26 @@ function glslGradient(name, stops) {
   return `vec3 ${name}(float t) {\n  vec3 c = ${glslVec3(stops[0][1])};\n${steps.join("\n")}\n  return c;\n}`;
 }
 
+// signed distance to a closed outline (negative inside), counting edge crossings for the sign
+function glslPolygon(name, points) {
+  const n = points.length;
+  return `float ${name}(vec2 p) {
+  const vec2 v[${n}] = vec2[](${points.map(glslVec2).join(", ")});
+  float d = dot(p - v[0], p - v[0]);
+  float inside = 1.0;
+  for (int i = 0; i < ${n}; i++) {
+    vec2 a = v[i];
+    vec2 b = v[(i + 1) % ${n}];
+    vec2 e = b - a;
+    vec2 w = p - a;
+    vec2 nearest = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+    d = min(d, dot(nearest, nearest));
+    if ((a.y <= p.y) != (b.y <= p.y) && p.x < a.x + (p.y - a.y) * e.x / e.y) inside = -inside;
+  }
+  return inside * sqrt(d);
+}`;
+}
+
 const { stripes, ball, redLine, tail, marbling } = SCENE;
 
 const CODED_COVER = `
@@ -26,30 +48,30 @@ const float STRIPE_OFFSET = ${glslFloat(stripes.offset)};
 const vec3 GAP_COLOUR = ${glslVec3(stripes.gapColour)};
 const float STRIPE_WAVER = ${glslFloat(stripes.waver)};
 const float STRIPE_VARIETY = ${glslFloat(stripes.variety)};
+const float STRIPE_SHADING = ${glslFloat(stripes.shading)};
+const float STRIPE_GLOSS = ${glslFloat(stripes.gloss)};
+const bool TRACED = ${HAS_TRACED_SWIRLS};
+const float FINE_SOFTNESS = ${glslFloat(marbling.fineSoftness)};
 const float SKY_GRAIN = ${glslFloat(SCENE.skyGrain)};
 const float TOP_FADE = ${glslFloat(SCENE.topFade)};
 
-const vec3 WATERLINE = ${glslVec3(ball.waterline)};
-const vec3 BALL_METAL = ${glslVec3(ball.metal)};
-const vec3 BALL_SKY = ${glslVec3(ball.sky)};
-const vec3 BALL_REFLECTION = ${glslVec3(ball.reflection)};
-const vec3 BALL_HIGHLIGHT = ${glslVec3(ball.highlight)};
-const vec3 POOL_COLOUR = ${glslVec3(ball.pool)};
-const float POOL_WIDTH = ${glslFloat(ball.poolWidth)};
-const vec2 POCKET_START = ${glslVec2(ball.pocket[0])};
-const vec2 POCKET_END = ${glslVec2(ball.pocket[1])};
-const float POCKET_WIDTH = ${glslFloat(ball.pocketWidth)};
+const vec2 BALL_SIZE = ${glslVec2(ball.size)};
+const int WATERLINE_POINTS = ${ball.waterline.length};
+const vec2 WATERLINE[${ball.waterline.length}] = vec2[](${ball.waterline.map(glslVec2).join(", ")});
+const vec3 BALL_TINT = ${glslVec3(ball.tint)};
+const float BALL_BRIGHTNESS = ${glslFloat(ball.brightness)};
+const float BALL_SHINE = ${glslFloat(ball.shine)};
+const vec3 POOL_COLOUR = ${glslVec3(SCENE.pool.colour)};
 
 const vec2 RED_START = ${glslVec2(redLine.start)};
 const float RED_WIDTH_START = ${glslFloat(redLine.widthAtStart)};
-const float RED_WIDTH_BALL = ${glslFloat(redLine.widthAtBall)};
+const vec2 RED_END = ${glslVec2(redLine.end)};
+const float RED_WIDTH_END = ${glslFloat(redLine.widthAtEnd)};
 const vec3 RED_COLOUR = ${glslVec3(redLine.colour)};
-const vec3 RED_COLOUR_BALL = ${glslVec3(redLine.colourAtBall)};
+const vec3 RED_COLOUR_END = ${glslVec3(redLine.colourAtEnd)};
 
 const int TAIL_POINTS = ${tail.path.length};
-const vec2 TAIL_PATH[${tail.path.length}] = vec2[](${tail.path.map(glslVec2).join(", ")});
-const float TAIL_WIDTH_START = ${glslFloat(tail.widthAtStart)};
-const float TAIL_WIDTH_END = ${glslFloat(tail.widthAtEnd)};
+const vec3 TAIL_PATH[${tail.path.length}] = vec3[](${tail.path.map(glslVec3).join(", ")});
 
 const float MARBLE_STRENGTH = ${glslFloat(marbling.strength)};
 const float MARBLE_SIZE = ${glslFloat(marbling.size)};
@@ -116,111 +138,189 @@ vec2 partedAroundBall(vec2 uv) {
   return uv + vec2(ahead.y, -ahead.x) * PARTING * (frame.y - clear);
 }
 
-// How lit the stripes are here (0 = gap, 1 = the middle of a stripe), and how rounded.
-// Like the painted cover's, they're not perfect: each wavers a little, and has its own
-// thickness and brightness. Perfectly regular stripes would print as rows of the same letter.
-vec3 stripeShape(vec2 uv) {
+// Where a point sits across its stripe: how far from the stripe's middle (0 = the middle,
+// 1 = its edge, more = out in the gap), which way the middle is, and the stripe's brightness.
+struct Stripe {
+  float fromMiddle;
+  vec2 side;
+  float brightness;
+};
+
+// The stripes from the formula. Like the painted cover's, they're not perfect: each wavers a
+// little, and has its own thickness and brightness. Perfectly regular stripes would print as
+// rows of the same letter.
+Stripe formulaStripe(vec2 uv) {
   vec2 q = partedAroundBall(uv);
   float w = (q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y);
   float phase = w * STRIPE_DENSITY + STRIPE_OFFSET + marbleAt(uv) + STRIPE_WAVER * valueNoise(uv * 110.0);
   float stripe = floor(phase);
   float thickness = STRIPE_THICKNESS * (1.0 + STRIPE_VARIETY * (hash21(vec2(stripe, 3.1)) - 0.5));
-  float fromMiddle = abs(fract(phase) - 0.5) / (0.5 * thickness);
-  float brightness = 1.0 + STRIPE_VARIETY * (hash21(vec2(stripe, 7.7)) - 0.5);
-  return vec3(smooth01((1.0 - fromMiddle) / 0.25), 0.6 + 0.4 * sqrt(max(1.0 - fromMiddle * fromMiddle, 0.0)), brightness);
+  float offset = fract(phase) - 0.5;
+  vec2 across = normalize(vec2(1.0, -(q.x - VANISHING_POINT.x) / (q.y - VANISHING_POINT.y)));
+  return Stripe(abs(offset) / (0.5 * thickness), across * sign(offset),
+                1.0 + STRIPE_VARIETY * (hash21(vec2(stripe, 7.7)) - 0.5));
+}
+
+// The stripes traced from the cover (tools/trace-cover.sh): each texel says where it sits
+// across its stripe as a direction in 3D, from (1, 0, 0) at a stripe's middle, through
+// (0, side) at its edge, to (-1, 0, 0) in the middle of the gap.
+uniform sampler2D uSwirls;
+uniform sampler2D uSwirlsExtra;
+
+Stripe tracedStripe(vec2 uv) {
+  vec3 n = texture(uSwirls, uv).rgb * 2.0 - 1.0;
+  n /= max(length(n), 1e-3);
+  float fromMiddle = acos(clamp(n.x, -1.0, 1.0)) / (3.14159265 * STRIPE_THICKNESS);
+  return Stripe(fromMiddle, n.yz / max(length(n.yz), 1e-3), 1.0);
+}
+
+// Each stripe is lit like a glossy tube, from the upper left: brighter and shiny on the side
+// facing the light, darker on the far side. Returns how lit this point is and its shade.
+vec2 tubeLight(Stripe stripe) {
+  float lit = smooth01((1.0 - stripe.fromMiddle) / 0.25);
+  float t = min(stripe.fromMiddle, 1.0);
+  vec3 normal = vec3(stripe.side * t, sqrt(1.0 - t * t));
+  vec3 light = normalize(vec3(-0.45, -0.7, 0.6));
+  float diffuse = max(dot(normal, light), 0.0) / light.z;
+  float gloss = pow(max(dot(normal, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), 30.0);
+  float shade = mix(1.0, 0.4 + 0.6 * diffuse, STRIPE_SHADING) * stripe.brightness + STRIPE_GLOSS * gloss;
+  return vec2(lit, shade);
+}
+
+// Where on the light gradient (config.js "light") a point is. Inside the square it's measured
+// from the cover, a smooth fit of its lighting (terms u^i v^j for i + j <= 3, in that order):
+// brightest at the bottom left, curving off into the dark sky at the top right. Beyond the
+// square it carries on in the same direction.
+const float LIGHTING[10] = float[](-0.2673, 2.0963, -0.6385, -0.3139, 0.4790, -3.2598, 0.6038, -0.4665, 2.5366, -0.2111);
+
+float lightingAt(vec2 uv) {
+  vec2 inside = clamp(uv, 0.0, 1.0);
+  float where = 0.0;
+  int term = 0;
+  float ui = 1.0;
+  for (int i = 0; i <= 3; i++) {
+    float vj = 1.0;
+    for (int j = 0; j <= 3 - i; j++) {
+      where += LIGHTING[term] * ui * vj;
+      vj *= inside.y;
+      term++;
+    }
+    ui *= inside.x;
+  }
+  return where + (uv.y - inside.y) - 0.325 * (uv.x - inside.x);
 }
 
 vec3 liquidAt(vec2 uv) {
-  vec3 shape = stripeShape(uv);
-  float lit = shape.x;
-  float rounded = shape.y * shape.z;
-  float diagonal = uv.y - 0.325 * uv.x;
-  vec3 light = lightAt(diagonal) * smooth01((uv.y + TOP_FADE) / (2.0 * TOP_FADE));
+  vec2 stripe = tubeLight(formulaStripe(uv));
+  if (TRACED) {
+    // inside the square, wherever the cover shows liquid, the traced stripes take over; where
+    // they're finer than a character they're drawn as the soft mid-tone they look like
+    vec3 extra = texture(uSwirlsExtra, uv).rgb;
+    float inSquare = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.02);
+    vec2 traced = tubeLight(tracedStripe(uv));
+    traced = mix(traced, vec2(STRIPE_THICKNESS, 1.0), FINE_SOFTNESS * extra.g);
+    stripe = mix(stripe, traced, extra.r * inSquare);
+  }
+  float diagonal = lightingAt(uv);
+  vec3 light = lightAt(diagonal) * smooth01((uv.y + TOP_FADE) / TOP_FADE);
   // the stripes break up into a haze of purple speckle as they fade into the sky
-  float skyward = SKY_GRAIN * (1.0 - smooth01((diagonal + 0.12) / 0.22));
+  float skyward = SKY_GRAIN * (1.0 - smooth01((diagonal + 0.09) / 0.24));
   float speck = hash21(floor(uv * 948.0));
   vec3 haze = light * vec3(0.95, 0.75, 1.15) * speck * 0.9;
   vec3 gap = mix(GAP_COLOUR, haze, skyward);
-  vec3 colour = mix(gap, light * rounded, lit);
+  vec3 colour = mix(gap, light * stripe.y, stripe.x);
   return colour * mix(1.0, 2.0 * speck * speck, skyward);
 }
 
-// how far below the liquid's surface this point of the ball is (negative = above it); the
-// surface is a curve through the waterline's three heights
+// How far below the liquid's lapped edge this point of the ball is (negative = above it),
+// p in ball radii. The edge runs through the waterline's points.
 float underLiquid(vec2 p) {
-  float middle = WATERLINE.y;
-  float tilt = 0.5 * (WATERLINE.z - WATERLINE.x);
-  float bow = 0.5 * (WATERLINE.x + WATERLINE.z) - middle;
-  return p.y - (middle + tilt * p.x + bow * p.x * p.x);
+  float edge = WATERLINE[0].y;
+  for (int i = 1; i < WATERLINE_POINTS; i++) {
+    vec2 a = WATERLINE[i - 1];
+    vec2 b = WATERLINE[i];
+    if (p.x >= a.x) edge = mix(a.y, b.y, clamp((p.x - a.x) / (b.x - a.x), 0.0, 1.0));
+  }
+  return p.y - edge;
 }
 
+vec2 inBall(vec2 uv) { return (uv - BALL_UV) / BALL_SIZE; }
+
 bool codedIsMetal(vec2 uv) {
-  vec2 p = (uv - BALL_UV) / R_UV;
+  vec2 p = inBall(uv);
   return dot(p, p) < 1.0 && underLiquid(p) < 0.0;
 }
 
-// A chrome ball lit from the upper left: bright sky reflected above its middle, the striped
-// liquid mirrored below it, shading off to the right, with two window-like highlights.
+// The ball's shading, measured from the cover: a smooth polynomial across the ball (in ball
+// radii, terms x^i y^j for i + j <= 6, in that order) plus its window-shaped highlights.
+const float SHADING[28] = float[](
+  0.4454, 0.0961, -0.8679, -2.1626, 4.4177, 9.3578, 3.8898, 0.2868, 0.2361, 0.2386, -5.2956,
+  -19.9728, -14.9510, 0.0721, -3.3957, 2.7971, 24.0551, 17.2399, -0.6774, 1.1535, -8.5840,
+  -14.2945, -2.1766, 5.1569, 8.2041, -0.1017, -3.3045, 2.4961);
+const vec4 HIGHLIGHTS[3] = vec4[](
+  vec4(-0.40, -0.43, 0.26, 0.30), vec4(0.07, -0.62, 0.13, 0.13), vec4(-0.47, -0.62, 0.12, 0.10));
+const float HIGHLIGHT_STRENGTH[3] = float[](0.5455, 0.4464, -0.0759);
+
 vec3 metalAt(vec2 p) {
-  vec3 n = vec3(p, sqrt(max(1.0 - dot(p, p), 0.0)));
-  vec3 reflected = vec3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
-  float upper = smooth01(-reflected.y * 2.0 + 0.4);
-  vec3 stripe = stripeShape(BALL_UV + reflected.xy * R_UV * 1.6);
-  vec3 mirrored = BALL_REFLECTION * (0.3 + 0.35 * stripe.x * stripe.y);
-  vec3 colour = mix(mirrored, BALL_METAL * 1.25, upper);
-  colour *= 0.35 + 0.75 * smooth01((0.95 - p.x - 0.2 * p.y) / 1.2);
-  colour = mix(colour, BALL_SKY, smooth01((p.x - 0.55) / 0.4) * 0.8);
-  float glints = exp(-pow(length((p - vec2(-0.45, -0.4)) / vec2(0.2, 0.17)), 2.0))
-               + 0.8 * exp(-pow(length((p - vec2(-0.05, -0.5)) / vec2(0.13, 0.11)), 2.0));
-  return mix(colour, BALL_HIGHLIGHT * 0.95, clamp(glints, 0.0, 1.0));
+  p *= min(1.0, 0.97 / length(p));
+  float shade = 0.0;
+  int term = 0;
+  float xi = 1.0;
+  for (int i = 0; i <= 6; i++) {
+    float yj = 1.0;
+    for (int j = 0; j <= 6 - i; j++) {
+      shade += SHADING[term] * xi * yj;
+      yj *= p.y;
+      term++;
+    }
+    xi *= p.x;
+  }
+  for (int k = 0; k < 3; k++) {
+    vec4 h = HIGHLIGHTS[k];
+    shade += BALL_SHINE * HIGHLIGHT_STRENGTH[k] * exp(-dot((p - h.xy) / h.zw, (p - h.xy) / h.zw));
+  }
+  return BALL_TINT * BALL_BRIGHTNESS * clamp(shade, 0.03, 1.0);
 }
 
-// the red line from its start straight into the ball, widening and turning pink as it goes
+// the red line, straight from its start into the pool, widening and turning pink as it goes
+// (and carrying straight on out of the top of the square)
 vec4 redLineAt(vec2 uv) {
-  vec2 toBall = BALL_UV - RED_START;
-  float t = dot(uv - RED_START, toBall) / dot(toBall, toBall);
-  float across = abs((uv.x - RED_START.x) * toBall.y - (uv.y - RED_START.y) * toBall.x) / length(toBall);
-  float halfWidth = 0.5 * mix(RED_WIDTH_START, RED_WIDTH_BALL, max(t, 0.0));
-  float coverage = smooth01((halfWidth - across) / 0.002) * step(t, 1.0);
-  vec3 colour = mix(RED_COLOUR, RED_COLOUR_BALL, smooth01((t - 0.85) / 0.12));
-  return vec4(colour, coverage);
+  vec2 span = RED_END - RED_START;
+  float t = dot(uv - RED_START, span) / dot(span, span);
+  float across = abs((uv.x - RED_START.x) * span.y - (uv.y - RED_START.y) * span.x) / length(span);
+  float halfWidth = 0.5 * mix(RED_WIDTH_START, RED_WIDTH_END, max(t, 0.0));
+  float coverage = smooth01((halfWidth - across) / 0.002) * smooth01((1.0 - t) * length(span) / 0.004);
+  return vec4(mix(RED_COLOUR, RED_COLOUR_END, smooth01((t - 0.85) / 0.15)), coverage);
 }
 
-// the hot pool hugging the ball: a crescent round its front, where the red line runs in,
-// and a pocket behind its right side where the tail begins
+${SCENE.pool.shapes.map((shape, i) => glslPolygon(`poolShape${i}`, shape)).join("\n")}
+
+// the hot pink pool hugging the ball
 vec4 poolAt(vec2 uv) {
-  vec2 frame = pathFrame(uv);
-  float r = length(frame);
-  float angle = degrees(atan(frame.y, frame.x));
-  // widest where the red line runs in, tapering away down the ball's left side
-  float fromJunction = angle > 0.0 ? 180.0 - angle : 180.0 + angle;
-  float width = POOL_WIDTH * (1.0 - smooth01((fromJunction - 10.0) / 80.0));
-  float reach = angle > 0.0 ? 15.0 : 90.0;
-  float crescent = smooth01((R_UV + width - r) / 0.003) * smooth01((r - R_UV) / 0.002 + 1.0) * step(fromJunction, reach);
-  // a sliver down the ball's right side, swelling into a drop at its end
-  vec2 span = POCKET_END - POCKET_START;
-  float t = clamp(dot(uv - POCKET_START, span) / dot(span, span), 0.0, 1.0);
-  float swell = sqrt(t * max(1.0 - pow(t, 4.0), 0.0)) * 1.25;
-  float pocket = smooth01((0.5 * POCKET_WIDTH * swell - length(uv - POCKET_START - span * t)) / 0.002);
-  return vec4(POOL_COLOUR, max(crescent, pocket));
+  float inside = 0.0;
+${SCENE.pool.shapes.map((_, i) => `  inside = max(inside, smooth01(-poolShape${i}(uv) / 0.002 + 0.5));`).join("\n")}
+  return vec4(POOL_COLOUR, inside);
 }
 
 // the molten tail: distance to its path, and how far along the path that nearest point is
 vec4 tailAt(vec2 uv, out float rim) {
   float nearest = 1e9;
   float along = 0.0;
+  float halfWidth = 0.0;
   for (int i = 0; i < TAIL_POINTS - 1; i++) {
-    vec2 a = TAIL_PATH[i];
-    vec2 ab = TAIL_PATH[i + 1] - a;
-    float t = clamp(dot(uv - a, ab) / dot(ab, ab), 0.0, 1.0);
-    float d = length(uv - a - ab * t);
-    if (d < nearest) { nearest = d; along = float(i) + t; }
+    vec3 a = TAIL_PATH[i];
+    vec3 b = TAIL_PATH[i + 1];
+    vec2 ab = b.xy - a.xy;
+    float t = clamp(dot(uv - a.xy, ab) / dot(ab, ab), 0.0, 1.0);
+    float width = 0.5 * mix(a.z, b.z, t);
+    // measured against the edge, so a wide stretch wins over a narrow one next to it
+    float d = length(uv - a.xy - ab * t) - width;
+    if (d < nearest) { nearest = d; along = float(i) + t; halfWidth = width; }
   }
-  float halfWidth = 0.5 * mix(TAIL_WIDTH_START, TAIL_WIDTH_END, along / float(TAIL_POINTS - 1));
-  float coverage = smooth01((halfWidth - nearest) / 0.002);
+  float coverage = smooth01(-nearest / 0.002 + 0.5);
   // a dark rim where the liquid folds down into the channel
-  rim = smooth01((halfWidth * 1.8 - nearest) / 0.003);
-  vec3 colour = tailColourAt(along) * (0.85 + 0.15 * smooth01((halfWidth * 0.6 - nearest) / 0.002));
+  rim = smooth01((0.8 * halfWidth - nearest) / 0.003);
+  vec3 colour = tailColourAt(along) * (0.85 + 0.15 * smooth01((-nearest - 0.4 * halfWidth) / 0.002));
   return vec4(colour, coverage);
 }
 
@@ -230,11 +330,11 @@ vec3 codedCoverAt(vec2 uv) {
   vec4 hot = tailAt(uv, rim);
   colour *= 1.0 - 0.85 * rim;
   colour = mix(colour, hot.rgb, hot.a);
-  vec4 pool = poolAt(uv);
-  colour = mix(colour, pool.rgb, pool.a);
   vec4 red = redLineAt(uv);
   colour = mix(colour, red.rgb, red.a);
-  vec2 p = (uv - BALL_UV) / R_UV;
+  vec4 pool = poolAt(uv);
+  colour = mix(colour, pool.rgb, pool.a);
+  vec2 p = inBall(uv);
   float onBall = smooth01((1.0 - length(p)) * R_UV / 0.002) * smooth01(-underLiquid(p) / 0.03);
   return mix(colour, metalAt(p), onBall);
 }

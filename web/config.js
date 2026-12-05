@@ -30,12 +30,15 @@ const SCENE = {
     waver: 0.25,
     // how much the stripes differ from one another in thickness and brightness (0 = identical)
     variety: 0.35,
+    // how much each stripe is shaded like a tube lit from the upper left (0 = flat)
+    shading: 0.6,
+    // the shiny highlight along each stripe's lit side
+    gloss: 0.35,
   },
 
   // The stripes' colour fades from bright lilac at the bottom-left to deep purple and then
-  // black sky at the top-right. Each stop is [where, colour]; "where" is measured diagonally
-  // (down the square minus a third of the way across), so 0 runs from the top-left corner
-  // towards the right edge just over a third of the way down.
+  // black sky at the top-right. Each stop is [where, colour]: "where" runs from about -0.3 in
+  // the darkest sky to 0.75 in the brightest liquid, following the cover's own lighting.
   light: [
     [-0.30, [0.02, 0.02, 0.03]],
     [-0.25, [0.06, 0.05, 0.09]],
@@ -51,61 +54,79 @@ const SCENE = {
   ],
   // speckle where the stripes fade into the sky (0 = none)
   skyGrain: 0.6,
-  // how far down from the top of the square the darkness of the horizon reaches
+  // how far above the square the scene takes to fade into the dark of the horizon
   topFade: 0.1,
 
   ball: {
-    centre: [0.536, 0.650],
-    radius: 0.114,
-    // where the liquid's surface crosses the ball, below its centre in ball radii (0 = the
-    // middle, 1 = the bottom), at its [left edge, middle, right edge]
-    waterline: [0.10, 0.78, 0.56],
-    metal: [0.42, 0.42, 0.44],
-    sky: [0.10, 0.10, 0.11],
-    // the stripes reflected in the ball's lower half
-    reflection: [0.55, 0.50, 0.60],
-    highlight: [1.0, 1.0, 1.0],
-    // the hot pink pool around the ball's front edge and behind it
-    pool: [0.90, 0.30, 0.50],
-    poolWidth: 0.012,
-    // the pocket of pool behind the ball's right side: where it starts and ends, and its width
-    pocket: [[0.648, 0.630], [0.676, 0.728]],
-    pocketWidth: 0.024,
+    centre: [0.542, 0.659],
+    // half its width and half its height (it's painted very slightly squashed)
+    size: [0.1213, 0.1108],
+    // the edge of the liquid lapped over the ball's lower part, as points [across, down] in
+    // ball radii from its centre (-1 = left edge, 1 = right edge / bottom)
+    waterline: [[-1.0, -0.05], [-0.64, 0.24], [-0.3, 0.33], [0.05, 0.35], [0.15, 0.5], [0.4, 0.76],
+                [0.66, 0.83], [0.9, 0.62], [1.0, 0.3]],
+    // the metal's colour (its shading and highlights are measured from the cover)
+    tint: [1.0, 1.0, 1.0],
+    brightness: 1.0,
+    // how strong the window-shaped highlights are
+    shine: 1.0,
+  },
+
+  // the hot pink pool hugging the ball: outlines traced from the cover, as points
+  pool: {
+    colour: [0.90, 0.30, 0.50],
+    shapes: [
+      // round the ball's front, where the red line runs in
+      [[0.421, 0.660], [0.415, 0.639], [0.418, 0.619], [0.428, 0.599], [0.447, 0.571], [0.450, 0.561],
+       [0.447, 0.548], [0.441, 0.539], [0.368, 0.451], [0.375, 0.452], [0.384, 0.449], [0.442, 0.514],
+       [0.471, 0.543], [0.483, 0.552], [0.464, 0.564], [0.445, 0.587], [0.427, 0.626]],
+      // the pocket behind its right side
+      [[0.697, 0.732], [0.686, 0.731], [0.654, 0.715], [0.665, 0.685], [0.666, 0.653], [0.676, 0.672],
+       [0.678, 0.680], [0.690, 0.713], [0.705, 0.723], [0.706, 0.729]],
+    ],
   },
 
   redLine: {
-    // where it starts; it runs straight from here into the ball
+    // where it starts and where it runs into the pink pool
     start: [0.003, 0.0],
-    widthAtStart: 0.006,
-    widthAtBall: 0.017,
+    end: [0.385, 0.465],
+    widthAtStart: 0.010,
+    widthAtEnd: 0.016,
     colour: [0.85, 0.15, 0.20],
-    // it turns pink as it reaches the ball
-    colourAtBall: [0.90, 0.36, 0.57],
+    // it turns pink as it reaches the pool
+    colourAtEnd: [0.90, 0.30, 0.48],
   },
 
   tail: {
-    // the molten channel behind the ball, as points it passes through (in order)
+    // the molten channel behind the ball, traced from the cover: points [across, down, width]
+    // in order, and on past the bottom of the square
     path: [
-      [0.600, 0.745], [0.662, 0.781], [0.722, 0.802], [0.750, 0.823], [0.769, 0.844],
-      [0.777, 0.865], [0.765, 0.886], [0.728, 0.905], [0.724, 0.928], [0.744, 0.949],
-      [0.773, 0.970], [0.815, 0.992], [0.870, 1.030], [0.930, 1.080], [0.980, 1.140],
-      [1.030, 1.210], [1.090, 1.300], [1.160, 1.400],
+      [0.622, 0.758, 0.009], [0.628, 0.766, 0.008], [0.661, 0.781, 0.009], [0.716, 0.798, 0.011],
+      [0.758, 0.831, 0.015], [0.774, 0.854, 0.021], [0.779, 0.884, 0.030], [0.773, 0.893, 0.030],
+      [0.765, 0.896, 0.027], [0.729, 0.898, 0.023], [0.722, 0.902, 0.028], [0.719, 0.909, 0.030],
+      [0.724, 0.928, 0.018], [0.747, 0.953, 0.014], [0.770, 0.969, 0.013], [0.821, 0.995, 0.015],
+      [0.870, 1.030, 0.016], [0.930, 1.080, 0.017], [0.980, 1.140, 0.018], [1.030, 1.210, 0.019],
+      [1.090, 1.300, 0.020], [1.160, 1.400, 0.020],
     ],
-    widthAtStart: 0.012,
-    widthAtEnd: 0.022,
     // colours along it: [which point of the path (fractions blend between points), colour]
     colours: [
-      [0, [0.90, 0.30, 0.45]],
-      [1.2, [0.84, 0.22, 0.30]],
-      [4, [0.86, 0.24, 0.24]],
-      [5, [0.88, 0.49, 0.24]],
-      [6, [0.87, 0.60, 0.19]],
-      [17, [0.86, 0.62, 0.18]],
+      [0, [0.85, 0.22, 0.32]],
+      [2, [0.90, 0.24, 0.39]],
+      [3, [0.92, 0.24, 0.36]],
+      [4, [0.92, 0.22, 0.23]],
+      [5, [0.92, 0.40, 0.25]],
+      [6, [0.92, 0.62, 0.19]],
+      [21, [0.92, 0.65, 0.18]],
     ],
   },
 
   // the stirred-up liquid behind the ball
   marbling: {
+    // use the swirls traced from your copy of the cover (tools/trace-cover.sh), so they match
+    // it exactly. Without that file, or set to false, the swirls below are made up instead
+    traced: true,
+    // how softly traced stripes finer than a character are drawn (0 = crisp, 1 = a flat tone)
+    fineSoftness: 0.9,
     // how far the stripes are thrown about, in stripes
     strength: 5,
     // size of the swirls (bigger = broader, lazier swirls)

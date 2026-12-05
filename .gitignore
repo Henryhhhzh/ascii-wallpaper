@@ -1,2 +1,4 @@
 build/
 web/cover.js
+web/traced-swirls.js
+tools/.venv/

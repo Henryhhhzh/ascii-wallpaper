@@ -43,7 +43,24 @@ The first time, macOS asks to let it record system audio. Allow it; that's how i
 
 ## Customising
 
-Everything about the coded cover is in `web/config.js`: the stripes' angle, density and colours, the ball's size, position and shine, the red line, the tail's path and colours, how wild the marbling is, and how much the scene dims away from the square. Save the file and the wallpaper reloads within a second.
+Everything about the coded cover is in `web/config.js`. That covers:
+- the stripes' angle, density, colours and shine;
+- the ball's size, position and shine;
+- the red line, the pink pool's outline, and the tail's path, widths and colours;
+- the marbling;
+- how much the scene dims away from the square.
+
+Save the file and the wallpaper reloads within a second. The shapes, lighting and the ball's shading were measured from the cover, so the defaults recreate it.
+
+## Tracing the swirls (optional)
+
+The marbled swirls behind the ball are a painting, so a formula can only imitate them. To match them exactly, trace them from your own copy of the cover (a square JPEG):
+
+```sh
+tools/trace-cover.sh path/to/cover.jpg
+```
+
+This measures where every stripe runs and writes `web/traced-swirls.js`, which git ignores. The first run installs numpy and Pillow into `tools/.venv`. The stripes still take their colours, thickness and shine from `config.js`. Without the file, or with `marbling.traced: false`, the swirls are made up from the `marbling` settings instead.
 
 ## Using the real cover instead
 
@@ -89,6 +106,7 @@ The recorder handles all of this. Credit to [ToyChak/custom-aerial](https://gith
 | `Sources/AudioMeter.swift` | system audio via a Core Audio process tap |
 | `web/config.js` | the settings: coded or photo cover, and every shape and colour of the coded one |
 | `web/coded-cover.js` | draws the cover in code (GLSL) from those settings |
+| `tools/trace-cover.sh` | traces the cover's swirls into `web/traced-swirls.js` (optional) |
 | `web/shaders.js` | the motion, lighting and ASCII conversion (GLSL) |
 | `web/renderer.js` | WebGL setup, the frame loop, titles, lock-screen mode |
 | `web/audio.js` | turns loudness into kicks, pulses and shockwaves |

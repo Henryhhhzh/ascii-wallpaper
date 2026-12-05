@@ -33,7 +33,7 @@ const float OUTSIDE_FADE = 0.3;
 
 // where the ball sits on the cover, as fractions of its width/height (the photo's are fixed)
 const vec2 BALL_UV = ${IS_CODED ? glslVec2(SCENE.ball.centre) : "vec2(0.536, 0.650)"};
-const float R_UV = ${IS_CODED ? glslFloat(SCENE.ball.radius) : "0.114"};
+const float R_UV = ${IS_CODED ? glslFloat(SCENE.ball.size[0]) : "0.114"};
 
 // The motion is the original video's code, unchanged, in its own "art" pixels (where the
 // ball is at (733, 730) with radius 90). Each cover point is mapped into that space, the

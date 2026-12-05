@@ -118,6 +118,21 @@ function loadCover() {
   return texture;
 }
 
+// The traced swirls are measurements, not a picture: they're loaded exactly as stored, with
+// no colour management.
+function loadMeasurements(source) {
+  const texture = createTexture(gl.LINEAR, gl.LINEAR);
+  const image = new Image();
+  image.onload = () => {
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, image);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+  };
+  image.src = source;
+  return texture;
+}
+
 const cellPass = createProgram(CELL_SHADER);
 const drawPass = createProgram(DRAW_SHADER);
 
@@ -127,6 +142,8 @@ gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
 const cover = IS_CODED ? null : loadCover();
+const swirls = HAS_TRACED_SWIRLS ? loadMeasurements(TRACED_SWIRLS.field) : null;
+const swirlsExtra = HAS_TRACED_SWIRLS ? loadMeasurements(TRACED_SWIRLS.extra) : null;
 // The album's titles, drawn as real text so they stay readable, at exactly the position and
 // size they have on the cover (measured from it, as fractions of the square): a wide,
 // extended bold face in the cover's yellow.
@@ -194,6 +211,8 @@ function drawCells(now) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
   gl.viewport(0, 0, surface.cols, surface.rows);
   bindTexture(0, cover, uniforms.uCover);
+  bindTexture(2, swirls, uniforms.uSwirls);
+  bindTexture(3, swirlsExtra, uniforms.uSwirlsExtra);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
   gl.uniform2f(uniforms.uScreen, surface.width, surface.height);
   gl.uniform2f(uniforms.uCoverOrigin, surface.coverOrigin[0], surface.coverOrigin[1]);
