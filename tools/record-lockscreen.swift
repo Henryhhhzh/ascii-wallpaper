@@ -12,7 +12,7 @@ import WebKit
 let PIXEL_W = 3840
 let PIXEL_H = 2160
 let FPS = 240
-let BITRATE = 40_000_000
+let BITRATE = 12_000_000
 // The lock screen resumes an aerial where it last stopped, assuming Apple's ~6 minute
 // length; a shorter video freezes when it resumes past its end. So the loop is repeated
 // until the video is at least this long.
