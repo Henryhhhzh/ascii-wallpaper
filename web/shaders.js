@@ -61,6 +61,19 @@ float wiggle(float n, float flow) {
   return sin(TAU * flow / lam + TAU * h1) + 0.45 * sin(TAU * flow / (lam * 0.5) + TAU * h2);
 }
 
+// Shockwaves, as before: on each audio hit a ring leaves the ball and travels out across the
+// field, shoving the lines aside and lighting them up as it passes.
+float shockwave(float X, float Y) {
+  float dist = length(vec2(X - BALL.x, (Y - BALL.y) * 1.6));
+  float total = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float age = uRipples[i].x;
+    float ring = (dist - R - age * 900.0) / (35.0 + age * 60.0);
+    total += uRipples[i].y * exp(-ring * ring) * exp(-age * 2.2);
+  }
+  return total;
+}
+
 // sideways push (in art pixels) of the lines at this art-space point. restingShove is how
 // strongly the ball's resting shape bends the lines (the cover already has that drawn in).
 float push(float X, float Y, float t, float restingShove) {
@@ -91,31 +104,30 @@ float push(float X, float Y, float t, float restingShove) {
   p += (1.0 - v) * (2.0 + 6.0 * smooth01((along * 0.45 + R * 0.7 - abs(across) + 400.0) / 500.0) * smooth01((along + 200.0) / 300.0))
      * sin(X / 170.0 + Y / 240.0 - k * 2.0 + 0.5 * sin(Y / 90.0 - k));
   p += (Y - VY) * 0.0012 * sin(1000.0 / (Y - VY) * 40.0 + X / 300.0 - 2.0 * k);
+  p += shockwave(X, Y) * 22.0 * sign(X - BALL.x);
   return p;
 }
 
 vec2 displacement(vec2 uv) {
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
-  vec2 fromBall = uv - BALL_UV;
-  float dist = length(fromBall);
   // the ball itself stays solid
-  float still = smooth01((dist - R_UV * 1.0) / 0.012);
-  vec2 shift = vec2(push(art.x, art.y, uTime, 0.0) / ART_PER_UV, 0.0);
-
-  // shockwaves: rings that leave the ball on each hit and push the surface outward
-  for (int i = 0; i < 4; i++) {
-    float age = uRipples[i].x;
-    float ring = (dist - R_UV - age * 0.35) / (0.025 + age * 0.03);
-    shift += normalize(fromBall + 1e-5) * uRipples[i].y * 0.012 * exp(-ring * ring) * exp(-age * 2.0);
-  }
-  return shift * still;
+  float still = smooth01((length(uv - BALL_UV) - R_UV) / 0.012);
+  return vec2(push(art.x, art.y, uTime, 0.0) / ART_PER_UV, 0.0) * still;
 }
 
 vec3 coverAt(vec2 uv) {
   vec3 c = textureLod(uCover, uv - displacement(uv), 0.0).rgb * COVER_GAIN;
-  // the red line and pink pool flash with each hit
+  // as before: the red line, pink pool and molten trail flash with each hit (brightness
+  // follows the pulse, which rests at 0.75), the ball pumps a little, the liquid more, and
+  // shockwaves flare pink-white across the lines as they pass
   float hot = smooth01((c.r - max(c.g, c.b) - 0.4) / 0.3);
-  return c * (1.0 + hot * (uPulse - 0.75) * 0.8) * (0.92 + 0.35 * uEnergy);
+  c *= mix(1.0, uPulse / 0.75, hot);
+  bool onBall = length(uv - BALL_UV) < R_UV;
+  c *= onBall ? 0.95 + 0.5 * uEnergy : 0.95 + 0.65 * uEnergy;
+  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
+  float lineHere = smooth01((dot(c, vec3(0.299, 0.587, 0.114)) - 0.25) / 0.3);
+  if (!onBall) c += vec3(1.0, 0.7, 0.95) * min(shockwave(art.x, art.y), 1.2) * lineHere * 0.9;
+  return c;
 }
 
 // The original video's field, as before: glossy purple lines converging up to the left, lit
@@ -151,7 +163,9 @@ vec3 fieldAt(float X, float Y) {
   vec3 hot = RED + (ORANGE - RED) * smooth01((along - 60.0) / 200.0);
   hot += (YELLOW - hot) * smooth01((along - 300.0) / 300.0);
   col = col * (1.0 - torn) + hot * (torn * (1.2 + 0.3 * (uPulse - 0.75)));
-  return col * (0.95 + 0.65 * uEnergy);
+  col *= 0.95 + 0.65 * uEnergy;
+  col += vec3(1.0, 0.7, 0.95) * min(shockwave(X, Y), 1.2) * max(line, torn) * dome * 0.9;
+  return col;
 }
 
 // The field's lines are thinner than a character, so (like before) it's averaged over the
@@ -178,9 +192,15 @@ void main() {
   float inCover = smooth01(min(uv.x, 1.0 - uv.x) / 0.15) * smooth01((1.0 - uv.y) / 0.12) * smooth01((uv.y - 0.12) / 0.1);
   vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(fieldAround(uv), coverAt(uv), inCover);
 
-  float lum = clamp((dot(colour, vec3(0.299, 0.587, 0.114)) / COVER_GAIN - 0.1) * 1.6, 0.0, 1.0);
+  // characters are picked from the brightness without the music's pump, so the music makes
+  // them glow brighter (as before) rather than turning them all into dense '$'
+  float pump = 0.95 + 0.65 * uEnergy;
+  float lum = clamp((dot(colour, vec3(0.299, 0.587, 0.114)) / (COVER_GAIN * pump) - 0.1) * 1.6, 0.0, 1.0);
   float step = min(floor(lum * uRampLength), uRampLength - 1.0);
-  outCell = vec4(min(colour, 1.0), step / 255.0);
+  // when the music pushes a colour past full brightness, scale it back as a whole so it keeps
+  // its hue instead of clipping to white
+  float peak = max(colour.r, max(colour.g, colour.b));
+  outCell = vec4(colour / max(peak, 1.0), step / 255.0);
 }
 `;
 
@@ -191,7 +211,9 @@ precision highp float;
 uniform sampler2D uCells;
 uniform sampler2D uAtlas;
 uniform vec2 uCellSize;
+uniform vec2 uCells2;
 uniform float uGlyphCount;
+uniform float uBloom;
 
 out vec4 outColor;
 
@@ -201,6 +223,11 @@ void main() {
   float glyph = floor(cell.a * 255.0 + 0.5);
   vec2 local = fract(p);
   float ink = texture(uAtlas, vec2((glyph + local.x) / uGlyphCount, local.y)).a;
-  outColor = vec4(cell.rgb * ink, 1.0);
+  // soft glow from a blurred (mipmapped) copy of the cells, pumped by the music as before.
+  // Each cell's alpha is its place on the brightness ramp, so it says how much ink it has:
+  // sparse and empty cells barely glow, just like the dark gaps between the old lines.
+  vec4 blurred = textureLod(uCells, p / uCells2, 1.2);
+  vec3 glow = blurred.rgb * blurred.a * 255.0 / (uGlyphCount - 1.0);
+  outColor = vec4(cell.rgb * ink + glow * uBloom, 1.0);
 }
 `;

@@ -8,6 +8,8 @@ const BALL_ART = [733, 730];
 const BALL_UV = [0.536, 0.65];
 const ART_PER_UV = 90 / 0.114;
 const ROWS_PER_SCREEN = 162 / 1.85;
+const BLOOM = 0.3;
+const BLOOM_PUMP = 1.2;
 const CHAR_ASPECT = 1.85;
 // Characters from darkest (sparse) to brightest (dense), as image-to-ASCII converters use.
 const GLYPHS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
@@ -90,8 +92,8 @@ function buildSurface() {
   const cols = Math.ceil(width / cellW);
   const rows = Math.ceil(height / cellH);
 
-  const cellTexture = createTexture(gl.NEAREST, gl.NEAREST);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, cols, rows);
+  const cellTexture = createTexture(gl.LINEAR_MIPMAP_LINEAR, gl.NEAREST);
+  gl.texStorage2D(gl.TEXTURE_2D, 3, gl.RGBA8, cols, rows);
   const cellTarget = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, cellTarget);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cellTexture, 0);
@@ -163,6 +165,8 @@ function drawCells(now) {
   gl.uniform2fv(uniforms["uRipples[0]"], rippleUniform(audio.ripples, now));
   gl.uniform1f(uniforms.uRampLength, GLYPHS.length);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindTexture(gl.TEXTURE_2D, surface.cellTexture);
+  gl.generateMipmap(gl.TEXTURE_2D);
 }
 
 function drawScreen() {
@@ -173,7 +177,9 @@ function drawScreen() {
   bindTexture(0, surface.cellTexture, uniforms.uCells);
   bindTexture(1, surface.atlas, uniforms.uAtlas);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
+  gl.uniform2f(uniforms.uCells2, surface.cols, surface.rows);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
+  gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
