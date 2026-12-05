@@ -16,6 +16,9 @@ const IS_LOCKSCREEN = new URLSearchParams(location.search).has("lockscreen");
 const LOCKSCREEN_SPEED = 0.35;
 const LOCKSCREEN_COVER_TONE = 0.55;
 const LOOP_SECONDS = 32 * BEAT_SECONDS;
+// The desktop wallpaper is one seamless scene with no cover square and no titles; the
+// lock-screen recording keeps the cover.
+const IS_SEAMLESS = !IS_LOCKSCREEN;
 
 const canvas = document.getElementById("screen");
 const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: IS_LOCKSCREEN });
@@ -142,6 +145,7 @@ const labelCanvas = document.getElementById("labels");
 function drawLabels() {
   labelCanvas.width = surface.width;
   labelCanvas.height = surface.height;
+  if (IS_SEAMLESS) return;
   const ctx = labelCanvas.getContext("2d");
   const size = surface.coverSize;
   const [x0, y0] = surface.coverOrigin;
@@ -199,6 +203,7 @@ function drawCells(now) {
   gl.uniform1f(uniforms.uCoverSize, surface.coverSize);
   gl.uniform1f(uniforms.uTime, now);
   gl.uniform1f(uniforms.uCoverTone, IS_LOCKSCREEN ? LOCKSCREEN_COVER_TONE : 1);
+  gl.uniform1f(uniforms.uSeamless, IS_SEAMLESS ? 1 : 0);
   gl.uniform1f(uniforms.uKick, kickFrom(audio));
   gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
   gl.uniform1f(uniforms.uEnergy, audio.energy);

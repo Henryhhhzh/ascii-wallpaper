@@ -18,6 +18,7 @@ uniform vec2 uCoverOrigin;
 uniform float uCoverSize;
 uniform float uTime;
 uniform float uCoverTone;
+uniform float uSeamless;
 uniform float uKick;
 uniform float uPulse;
 uniform float uEnergy;
@@ -324,14 +325,63 @@ float shimmer(vec2 uv) {
   return 1.0 + strength * sin(TAU * ((frame.x - SPEED * uTime) / SHIMMER_WAVELENGTH + timing));
 }
 
+// Seamless mode: no cover picture, the whole window is the field of lines, with a metal ball
+// rolling up it and a molten channel opening behind it.
+const float LINE_GAP = 12.0;
+const float FIELD_GAIN = 1.25;
+
+// a dark grey metal sphere lit from the upper left; coverage is how much of the cell it fills
+vec4 ball(vec2 art) {
+  vec2 p = (art - BALL) / R;
+  float d2 = dot(p, p);
+  float coverage = smooth01((1.0 - sqrt(d2)) * R / 3.0);
+  vec3 normal = vec3(p.x, p.y, sqrt(max(1.0 - d2, 0.0)));
+  vec3 light = normalize(vec3(-0.55, -0.65, 0.55));
+  float diffuse = max(dot(normal, light), 0.0);
+  float shine = pow(max(dot(normal, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), 40.0);
+  float rim = pow(1.0 - normal.z, 3.0);
+  // the purple field reflected in its lower half
+  float reflection = smooth01(normal.y * 1.4) * (1.0 - rim);
+  vec3 metal = vec3(0.26, 0.26, 0.29) * (0.45 + 0.9 * diffuse) + vec3(1.0) * shine * 1.3
+             + LILAC * 0.3 * reflection + vec3(0.55, 0.50, 0.80) * rim * 0.8;
+  return vec4(metal * COVER_GAIN * (0.95 + 0.5 * uEnergy), coverage);
+}
+
+// The molten channel the ball leaves behind: a line or so wide, widening as it goes, wandering
+// slowly from side to side; red right behind the ball, then orange, then yellow, with bright
+// pulses flowing down it.
+vec4 channel(vec2 frame) {
+  float snake = 26.0 * sin(TAU * (frame.x - SPEED * uTime) / 510.0) * smooth01(frame.x / 150.0);
+  float halfWidth = LINE_GAP * (0.55 + 0.35 * smooth01(frame.x / 500.0));
+  float coverage = smooth01(frame.x / 30.0) * smooth01((halfWidth - abs(frame.y - snake)) / 4.0);
+  vec3 hot = mix(RED, TAIL_ORANGE, smooth01((frame.x - 60.0) / 200.0));
+  hot = mix(hot, TAIL_YELLOW, smooth01((frame.x - 300.0) / 250.0));
+  float pump = 0.95 + 0.65 * uEnergy;
+  hot *= COVER_GAIN * (uPulse / 0.75) * pump * (1.0 + 0.5 * sin(TAU * (frame.x - SPEED * uTime) / TAIL_PULSE_WAVELENGTH));
+  return vec4(hot, coverage);
+}
+
+vec3 seamlessScene(vec2 uv, out bool onBall) {
+  vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
+  vec3 colour = fieldAround(uv) * FIELD_GAIN;
+  vec4 molten = channel(ballFrame(art));
+  colour = mix(colour, molten.rgb + vec3(1.0, 0.7, 0.95) * min(shockwave(art.x, art.y), 1.2) * 0.9, molten.a);
+  vec4 sphere = ball(art);
+  onBall = sphere.a > 0.5;
+  return mix(colour, sphere.rgb, sphere.a);
+}
+
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
   vec2 uv = (fromTop - uCoverOrigin) / uCoverSize;
 
   // the whole cover square shows, its edges softened just slightly into the field
-  float inCover = smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
-  vec3 colour = inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
+  bool onBall = false;
+  float inCover = uSeamless > 0.5 ? 0.0 : smooth01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) / 0.03);
+  vec3 colour = uSeamless > 0.5 ? seamlessScene(uv, onBall)
+              : inCover > 0.99 ? coverAt(uv) : mix(background(uv), coverAt(uv), inCover);
+  onBall = onBall || (inCover > 0.5 && isMetal(uv));
 
   // characters are picked from the brightness without the music's pump, so the music makes
   // them glow brighter (as before) rather than turning them all into dense '$'
@@ -340,7 +390,7 @@ void main() {
   float glyph = min(floor(lum * uRampLength), uRampLength - 1.0);
 
   // the liquid's characters stay as they are, while light flows across their colour
-  if (isLiquid(colour / pump) && !(inCover > 0.5 && isMetal(uv))) colour *= shimmer(uv);
+  if (isLiquid(colour / pump) && !onBall) colour *= shimmer(uv);
 
   // when the music pushes a colour past full brightness, scale it back as a whole so it keeps
   // its hue instead of clipping to white
