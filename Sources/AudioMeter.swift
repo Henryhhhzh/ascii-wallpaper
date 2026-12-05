@@ -68,20 +68,24 @@ final class AudioMeter {
         if status == noErr { isListening = listening } else { NSLog("Audio listener \(listening ? "start" : "stop") failed: \(status)") }
     }
 
-    // whether any app is playing sound through the Mac's current output (speakers, headphones...)
+    // whether any app is playing sound, on any output (speakers, headphones, a monitor...)
     static func isSomethingPlaying() -> Bool {
-        var device = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return false }
-        var isRunning: UInt32 = 0
-        size = UInt32(MemoryLayout<UInt32>.size)
-        address.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &isRunning) == noErr else { return false }
-        return isRunning != 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return false }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
+
+        address.mSelector = kAudioProcessPropertyIsRunningOutput
+        return processes.contains { process in
+            var isPlaying: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &isPlaying) == noErr && isPlaying != 0
+        }
     }
 
     private func tapFormat() throws -> AudioStreamBasicDescription {
