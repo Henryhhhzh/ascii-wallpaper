@@ -17,6 +17,7 @@ uniform vec2 uScreen;
 uniform vec2 uCoverOrigin;
 uniform float uCoverSize;
 uniform float uTime;
+uniform float uFlowTime;
 uniform float uKick;
 uniform float uPulse;
 uniform float uEnergy;
@@ -351,6 +352,23 @@ bool isLiquid(vec3 colour) {
   return peak / COVER_GAIN > 0.16 && hue.r - hue.b < 0.3;
 }
 
+// Shimmer: bands of light flowing along every line of the liquid, away from the ball (the way
+// the current runs). Each line gets its own timing so the bands don't move in lockstep;
+// they're stronger in the wake behind the ball and gentler in the calm liquid. uFlowTime runs
+// faster when the music is loud, so the bands speed up with it.
+const float SHIMMER_WAVELENGTH = 160.0;
+const float SHIMMER_SPEED = 120.0;
+const float SHIMMER_LINE_SPACING = 9.5;
+
+float shimmer(vec2 uv) {
+  vec2 frame = ballFrame(BALL + (uv - BALL_UV) * ART_PER_UV);
+  float line = floor(frame.y / SHIMMER_LINE_SPACING);
+  float timing = fract(sin(line * 45.164) * 24634.6345);
+  float wake = smooth01((frame.x + 30.0) / 160.0) * smooth01((frame.x * 0.45 + R * 0.7 - abs(frame.y) + 120.0) / 320.0);
+  float strength = (0.22 + 0.25 * wake) * (1.0 + 0.6 * uEnergy);
+  return 1.0 + strength * sin(TAU * ((frame.x - SHIMMER_SPEED * uFlowTime) / SHIMMER_WAVELENGTH + timing));
+}
+
 void main() {
   vec2 px = gl_FragCoord.xy * uCellSize;
   vec2 fromTop = vec2(px.x, uScreen.y - px.y);
@@ -370,6 +388,7 @@ void main() {
   if (isLiquid(colour / pump) && !(inCover > 0.5 && isMetal(uv))) {
     vec3 stripes = inCover > 0.5 ? coverStripes(uv) : fieldStripes(uv);
     if (stripes.z > 0.25) glyph = strokeGlyph(stripes.xy);
+    colour *= shimmer(uv);
   }
 
   // when the music pushes a colour past full brightness, scale it back as a whole so it keeps
