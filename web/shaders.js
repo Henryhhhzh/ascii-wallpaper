@@ -108,11 +108,28 @@ float push(float X, float Y, float t, float restingShove) {
   return p;
 }
 
+// where an art-space point is relative to the ball's motion: x = along (+ = behind it, where
+// the tail runs), y = across
+vec2 ballFrame(vec2 art) {
+  vec2 ahead = normalize(BALL - vec2(VX, VY));
+  vec2 d = art - BALL;
+  return vec2(dot(d, ahead), d.x * ahead.y - d.y * ahead.x);
+}
+
+// how much of the cover's molten tail is here: a band behind the ball along its channel
+float tailBand(vec2 frame) {
+  return smooth01((frame.x - 60.0) / 60.0) * smooth01((90.0 - abs(frame.y)) / 40.0);
+}
+
 vec2 displacement(vec2 uv) {
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
   // the ball itself stays solid
   float still = smooth01((length(uv - BALL_UV) - R_UV) / 0.012);
-  return vec2(push(art.x, art.y, uTime, 0.0) / ART_PER_UV, 0.0) * still;
+  float p = push(art.x, art.y, uTime, 0.0);
+  // the tail wanders from side to side as it flows away, like the old channel's snake
+  vec2 frame = ballFrame(art);
+  p += 26.0 * sin(TAU * (frame.x - SPEED * uTime) / 510.0) * tailBand(frame);
+  return vec2(p / ART_PER_UV, 0.0) * still;
 }
 
 vec3 coverAt(vec2 uv) {
@@ -122,6 +139,10 @@ vec3 coverAt(vec2 uv) {
   // shockwaves flare pink-white across the lines as they pass
   float hot = smooth01((c.r - max(c.g, c.b) - 0.4) / 0.3);
   c *= mix(1.0, uPulse / 0.75, hot);
+  // bright pulses flow down the tail, away from the ball, at the old flow speed
+  vec2 frame = ballFrame(BALL + (uv - BALL_UV) * ART_PER_UV);
+  float molten = smooth01((c.r - c.b - 0.5) / 0.4) * tailBand(frame);
+  c *= 1.0 + 0.5 * molten * sin(TAU * (frame.x - SPEED * uTime) / 120.0);
   bool onBall = length(uv - BALL_UV) < R_UV;
   c *= onBall ? 0.95 + 0.5 * uEnergy : 0.95 + 0.65 * uEnergy;
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;

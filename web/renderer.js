@@ -1,11 +1,6 @@
-// Same framing as before: the screen shows art rows 120..1200, centred on art X = 540, with
-// the ball at art (733, 730), radius 90. The cover is placed so its ball lands exactly there,
-// and the old field carries on around it.
-const ART_VIEW_TOP = 120;
+// Same scale as before (the screen is 1080 art pixels tall, the ball's radius is 90), with
+// the cover square centred on screen and the old field carrying on around it.
 const ART_VIEW_HEIGHT = 1080;
-const ART_CENTRE_X = 540;
-const BALL_ART = [733, 730];
-const BALL_UV = [0.536, 0.65];
 const ART_PER_UV = 90 / 0.114;
 const ROWS_PER_SCREEN = 162 / 1.85;
 const BLOOM = 0.3;
@@ -83,10 +78,7 @@ function buildSurface() {
 
   const pixelsPerArt = height / ART_VIEW_HEIGHT;
   const coverSize = ART_PER_UV * pixelsPerArt;
-  const coverOrigin = [
-    width / 2 + (BALL_ART[0] - BALL_UV[0] * ART_PER_UV - ART_CENTRE_X) * pixelsPerArt,
-    (BALL_ART[1] - BALL_UV[1] * ART_PER_UV - ART_VIEW_TOP) * pixelsPerArt,
-  ];
+  const coverOrigin = [(width - coverSize) / 2, (height - coverSize) / 2];
   const cellH = Math.max(Math.round(height / ROWS_PER_SCREEN), 8);
   const cellW = Math.round(cellH / CHAR_ASPECT);
   const cols = Math.ceil(width / cellW);
