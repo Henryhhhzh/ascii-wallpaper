@@ -9,8 +9,16 @@ const CHAR_ASPECT = 1.85;
 // Characters from darkest (sparse) to brightest (dense), as image-to-ASCII converters use.
 const GLYPHS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
 
+// Lock-screen mode (index.html?lockscreen), for recording a looping video: slower, no music,
+// and the cover's liquid dimmed to the same dark purple as the field. Frames are drawn on
+// request by the recorder rather than in real time.
+const IS_LOCKSCREEN = new URLSearchParams(location.search).has("lockscreen");
+const LOCKSCREEN_SPEED = 0.35;
+const LOCKSCREEN_COVER_TONE = 0.55;
+const LOOP_SECONDS = 32 * BEAT_SECONDS;
+
 const canvas = document.getElementById("screen");
-const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: IS_LOCKSCREEN });
 
 function compile(type, source) {
   const shader = gl.createShader(type);
@@ -190,6 +198,7 @@ function drawCells(now) {
   gl.uniform2f(uniforms.uCoverOrigin, surface.coverOrigin[0], surface.coverOrigin[1]);
   gl.uniform1f(uniforms.uCoverSize, surface.coverSize);
   gl.uniform1f(uniforms.uTime, now);
+  gl.uniform1f(uniforms.uCoverTone, IS_LOCKSCREEN ? LOCKSCREEN_COVER_TONE : 1);
   gl.uniform1f(uniforms.uKick, kickFrom(audio));
   gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
   gl.uniform1f(uniforms.uEnergy, audio.energy);
@@ -225,4 +234,13 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-requestAnimationFrame(frame);
+if (IS_LOCKSCREEN) {
+  // the recorder asks for each frame by its time in the video
+  window.lockscreenLoopSeconds = LOOP_SECONDS / LOCKSCREEN_SPEED;
+  window.renderAt = (videoSeconds) => {
+    drawCells(videoSeconds * LOCKSCREEN_SPEED);
+    drawScreen();
+  };
+} else {
+  requestAnimationFrame(frame);
+}

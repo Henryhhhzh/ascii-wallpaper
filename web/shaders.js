@@ -17,6 +17,7 @@ uniform vec2 uScreen;
 uniform vec2 uCoverOrigin;
 uniform float uCoverSize;
 uniform float uTime;
+uniform float uCoverTone;
 uniform float uKick;
 uniform float uPulse;
 uniform float uEnergy;
@@ -43,6 +44,11 @@ const float K = 110.0;
 const vec2 BALL = vec2(733.0, 730.0);
 const float R = 90.0;
 const float ART_PER_UV = R / R_UV;
+// Everything repeats exactly every LOOP seconds (so a recording can loop seamlessly): the
+// video's flow moves 5100 art pixels per loop, so every wavelength along the flow divides
+// 5100, and every other rhythm fits a whole number of times into the loop.
+const float TAIL_PULSE_WAVELENGTH = 127.5;
+const float LAP_RATE = TAU * 5.0 / LOOP;
 const vec3 PURPLE = vec3(0.36, 0.25, 0.80);
 const vec3 LILAC = vec3(0.80, 0.72, 1.00);
 const vec3 RED = vec3(0.90, 0.16, 0.13);
@@ -147,7 +153,7 @@ vec2 displacement(vec2 uv) {
   float rimBand = smooth01((dist - 0.75 * R) / (0.1 * R)) * smooth01((1.8 * R - dist) / (0.5 * R))
                 * smooth01((fromBall.y + 0.1 * R) / (0.3 * R));
   vec2 out_ = fromBall / max(dist, 1.0);
-  float phase = atan(fromBall.y, fromBall.x) * 7.0 - uTime * 2.2 + dist / 18.0;
+  float phase = atan(fromBall.y, fromBall.x) * 7.0 - uTime * LAP_RATE + dist / 18.0;
   shift += (out_ * sin(phase) * 9.0 + vec2(-out_.y, out_.x) * cos(phase) * 6.0) * rimBand * uKick;
   return shift / ART_PER_UV;
 }
@@ -171,8 +177,12 @@ vec3 coverAt(vec2 uv) {
   // bright pulses flow down the tail, away from the ball, at the old flow speed
   vec2 frame = ballFrame(BALL + (uv - BALL_UV) * ART_PER_UV);
   float molten = smooth01((c.r - c.b - 0.5) / 0.4) * tailBand(frame);
-  c *= 1.0 + 0.5 * molten * sin(TAU * (frame.x - SPEED * uTime) / 120.0);
+  c *= 1.0 + 0.5 * molten * sin(TAU * (frame.x - SPEED * uTime) / TAIL_PULSE_WAVELENGTH);
   bool onBall = isMetal(uv);
+  // uCoverTone dims the cover's liquid (not the ball or its red, pink and yellow) to match
+  // the dark purple field around it; 1 leaves it as it is
+  float keepBright = max(smooth01((c.r - c.b - 0.2) / 0.2), onBall ? 1.0 : 0.0);
+  c *= mix(uCoverTone, 1.0, keepBright);
   c *= onBall ? 0.95 + 0.5 * uEnergy : 0.95 + 0.65 * uEnergy;
   vec2 art = BALL + (uv - BALL_UV) * ART_PER_UV;
   float lineHere = smooth01((dot(c, vec3(0.299, 0.587, 0.114)) - 0.25) / 0.3);
@@ -280,7 +290,7 @@ vec3 background(vec2 uv) {
   if (rest.y > 0.97) {
     float across = acrossTailBelow(rest);
     vec3 molten = mix(TAIL_YELLOW, TAIL_ORANGE, smooth01((across - 0.45) / 0.4)) * COVER_GAIN;
-    molten *= (uPulse / 0.75) * pump * (1.0 + 0.5 * sin(TAU * (frame.x - SPEED * uTime) / 120.0));
+    molten *= (uPulse / 0.75) * pump * (1.0 + 0.5 * sin(TAU * (frame.x - SPEED * uTime) / TAIL_PULSE_WAVELENGTH));
     colour *= 0.55 + 0.45 * smooth01((across - 1.0) / 0.6);
     colour = mix(colour, molten + vec3(1.0, 0.7, 0.95) * flare, smooth01((1.0 - across) / 0.2));
   }
@@ -302,7 +312,7 @@ bool isLiquid(vec3 colour) {
 // the current runs). Each line gets its own timing so the bands don't move in lockstep;
 // they're stronger in the wake behind the ball and gentler in the calm liquid, and brighter
 // with the music. They flow at the same speed as the pulses down the coloured tail.
-const float SHIMMER_WAVELENGTH = 160.0;
+const float SHIMMER_WAVELENGTH = 170.0;
 const float SHIMMER_LINE_SPACING = 9.5;
 
 float shimmer(vec2 uv) {
