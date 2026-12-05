@@ -1,22 +1,26 @@
 #!/bin/bash
-# Swaps the most recently downloaded aerial wallpaper video for ours, so the lock screen plays it.
-# Pick an aerial in System Settings > Wallpaper first (so macOS downloads it), then run with sudo.
-# Undo: tools/install-lockscreen.sh --undo
+# Swaps one downloaded aerial wallpaper video for ours, so the lock screen plays it.
+# On macOS 26 aerials live in your own Library, so no sudo is needed.
+#   tools/install-lockscreen.sh <aerial id>   swap it in (the original is backed up first)
+#   tools/install-lockscreen.sh --undo        put the originals back
 set -euo pipefail
 
-AERIALS="/Library/Application Support/com.apple.idleassetsd/Customer/4KSDR240FPS"
+AERIALS="$HOME/Library/Application Support/com.apple.wallpaper/aerials/videos"
 OURS="$HOME/Movies/currents-lockscreen.mov"
 BACKUP_DIR="$HOME/Movies/aerial-backup"
-[ -n "${SUDO_USER:-}" ] && OURS="/Users/$SUDO_USER/Movies/currents-lockscreen.mov" && BACKUP_DIR="/Users/$SUDO_USER/Movies/aerial-backup"
 
 if [ "${1:-}" = "--undo" ]; then
   for f in "$BACKUP_DIR"/*.mov; do cp "$f" "$AERIALS/"; echo "restored $(basename "$f")"; done
 else
-  TARGET=$(ls -t "$AERIALS"/*.mov 2>/dev/null | head -1 || true)
-  [ -z "$TARGET" ] && { echo "No aerial downloaded yet: pick one in System Settings > Wallpaper and let it download."; exit 1; }
+  TARGET="$AERIALS/${1:-}.mov"
+  if [ -z "${1:-}" ] || [ ! -e "$TARGET" ]; then
+    echo "Give the id of a downloaded aerial. Downloaded:"
+    ls "$AERIALS" | sed 's/\.mov$//'
+    exit 1
+  fi
   mkdir -p "$BACKUP_DIR"
-  [ -e "$BACKUP_DIR/$(basename "$TARGET")" ] || cp "$TARGET" "$BACKUP_DIR/"
+  [ -e "$BACKUP_DIR/$1.mov" ] || cp "$TARGET" "$BACKUP_DIR/"
   cp "$OURS" "$TARGET"
-  echo "replaced $(basename "$TARGET") (original backed up in $BACKUP_DIR)"
+  echo "replaced $1 (original backed up in $BACKUP_DIR)"
 fi
-killall WallpaperAgent idleassetsd 2>/dev/null || true
+killall WallpaperAgent 2>/dev/null || true
