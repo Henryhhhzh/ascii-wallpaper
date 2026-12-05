@@ -211,7 +211,7 @@ function music() {
 // the currents start a few seconds early, so the liquid is already moving
 function startCurrents(time) {
   if (!currentsPasses) return null;
-  const started = startCurrentsAt(screenArea(), time - CURRENTS_WARM_UP);
+  const started = createCurrents(screenArea(), time - CURRENTS_WARM_UP);
   runCurrentsTo(started, time, music());
   return started;
 }
@@ -220,8 +220,8 @@ function startCurrents(time) {
 function currentsView(shown, next = null, fade = 0) {
   return {
     area: shown ? shown.area : [0, 0, 1, 1],
-    pushed: shown ? shown.pushed.read.texture : null,
-    next: next ? next.pushed.read.texture : null,
+    carried: shown ? shown.carried.read.texture : null,
+    next: next ? next.carried.read.texture : null,
     fade,
   };
 }
@@ -240,7 +240,7 @@ let recording = null;
 function recordingView(time) {
   if (!currentsPasses) return currentsView(null);
   if (!recording || time < recording.time) {
-    const first = startCurrentsAt(screenArea(), -CURRENTS_WARM_UP - LOOP_FADE);
+    const first = createCurrents(screenArea(), -CURRENTS_WARM_UP - LOOP_FADE);
     runCurrentsTo(first, -LOOP_FADE, music(), RECORDING_STEP);
     recording = { first, second: copyCurrents(first), time };
   }
@@ -276,7 +276,7 @@ function drawCells(now, shownCurrents) {
   bindTexture(0, cover, uniforms.uCover);
   bindTexture(2, steady, uniforms.uTracedSteady);
   bindTexture(3, ripples, uniforms.uTracedRipples);
-  bindTexture(4, shownCurrents.pushed, uniforms.uCurrents);
+  bindTexture(4, shownCurrents.carried, uniforms.uCurrents);
   bindTexture(5, shownCurrents.next, uniforms.uCurrentsNext);
   gl.uniform1f(uniforms.uCurrentsFade, shownCurrents.fade);
   gl.uniform4fv(uniforms.uCurrentsArea, shownCurrents.area);

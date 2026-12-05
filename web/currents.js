@@ -2,43 +2,40 @@
 // fluids", as games use for smoke and water).
 //
 // The resting picture is the liquid as seen from the ball: a current runs along its stripes,
-// away from the vanishing point, so the stripes themselves stay where they are. On top of that
-// the liquid is stirred, gently everywhere and hard in the ball's wake (harder on each beat),
-// and its eddies are kept lively ("vorticity confinement"). The eddies push the stripes
-// sideways, and the current carries those pushes on along the stripes, where they slowly
-// settle back: so ripples keep forming and running off downstream, and the picture keeps
-// returning to rest.
+// away from the vanishing point, so the stripes themselves stay where they are. In front of the
+// ball the liquid is undisturbed; behind it, it's stirred up (harder on each beat) into eddies
+// that are shed and swept off downstream, kept lively by "vorticity confinement". The eddies
+// carry the liquid about, folding its stripes, while it slowly settles back, so the picture
+// keeps returning to rest. The liquid touching the ball moves with it.
 //
-// It runs on a grid over the whole screen. What the cell pass reads is "pushed": how far the
-// stripes have been pushed at each point, in stripes, and how far the liquid there has been
-// carried, in squares (for things floating in it).
+// It runs on a grid over the whole screen. What the cell pass reads is "carried": how far the
+// liquid at each point has been carried from its resting place, in squares. The stripes and
+// the molten tail are drawn as they were where it came from.
 
 const CURRENTS_CELLS_PER_SQUARE = 128;
 const CURRENTS_LONGEST_STEP = 1 / 30;
 const PRESSURE_ITERATIONS = 20;
 // how much the liquid's own motion dies away each second, and how lively its eddies are kept
-const CURRENTS_DAMPING = 1.5;
-const CURRENTS_CONFINEMENT = 2.0;
+const CURRENTS_DAMPING = 0.8;
+const CURRENTS_CONFINEMENT = 1.0;
 // how far apart the stirring's pushes are, in squares, and how fast they change
-const STIRRING_SIZE = 0.16;
-const STIRRING_CHANGE = 0.6;
+const STIRRING_SIZE = 0.3;
+const STIRRING_CHANGE = 0.4;
 // seconds of currents run before the first frame, so the liquid starts already moving
 const CURRENTS_WARM_UP = 6;
 
 const CURRENTS_SHADER = (main) => SCENE_SHADER + `
 uniform sampler2D uVelocity;
-uniform sampler2D uPushed;
+uniform sampler2D uCarried;
 uniform sampler2D uPressure;
 uniform sampler2D uDivergence;
 uniform sampler2D uCurl;
-uniform sampler2D uRestSlope;
 uniform vec4 uArea;
 uniform vec2 uGrid;
 uniform float uStep;
 
 const float CURRENT_SPEED = ${glslFloat(SCENE.currents.speed)};
 const float STIRRING = ${glslFloat(SCENE.currents.stirring)};
-const float WAKE_STIRRING = ${glslFloat(SCENE.currents.wakeStirring)};
 const float SETTLING = ${glslFloat(SCENE.currents.settling)};
 const float DAMPING = ${glslFloat(CURRENTS_DAMPING)};
 const float CONFINEMENT = ${glslFloat(CURRENTS_CONFINEMENT)};
@@ -52,26 +49,13 @@ vec2 placeOf(vec2 uv) { return (uv - uArea.xy) / (uArea.zw - uArea.xy); }
 // the size of a grid cell, in squares
 float cell() { return (uArea.z - uArea.x) / uGrid.x; }
 
-// The steady current: away from the vanishing point, turned to run along the resting stripes
-// (even where they fold into swirls), so it carries pushes along them without moving them.
-vec2 current(vec2 uv) {
-  vec2 slope = texture(uRestSlope, placeOf(uv)).xy;
-  vec2 along = vec2(-slope.y, slope.x) / (length(slope) + 1e-3);
-  return CURRENT_SPEED * dot(normalize(uv - VANISHING_POINT), along) * along;
-}
+// the steady current, away from the vanishing point
+vec2 current(vec2 uv) { return CURRENT_SPEED * normalize(uv - VANISHING_POINT); }
 
 ${main}
 `;
 
 const CURRENTS_PASSES = {
-  // how steeply the resting stripes climb here, in stripes per square (worked out once)
-  restSlope: `void main() {
-    vec2 uv = sceneAt(here());
-    vec2 e = vec2(0.5 * cell(), 0.0);
-    vec2 slope = vec2(restStripes(uv + e.xy).x - restStripes(uv - e.xy).x,
-                      restStripes(uv + e.yx).x - restStripes(uv - e.yx).x) / (2.0 * e.x);
-    outCell = vec4(slope, 0.0, 1.0);
-  }`,
 
   // how much the liquid is spinning at each cell
   curl: `void main() {
@@ -81,7 +65,8 @@ const CURRENTS_PASSES = {
     outCell = vec4((right - left - below + above) / (2.0 * cell()), 0.0, 0.0, 1.0);
   }`,
 
-  // the stirring, and a nudge that keeps each eddy spinning
+  // the ball's stirring of the liquid behind it, shed downstream with the current, and a nudge
+  // that keeps each eddy spinning
   stir: `void main() {
     vec2 p = here(), d = 1.0 / uGrid, uv = sceneAt(p);
     vec2 velocity = texture(uVelocity, p).xy;
@@ -91,11 +76,11 @@ const CURRENTS_PASSES = {
     towardsSpin /= length(towardsSpin) + 1e-5;
     velocity += CONFINEMENT * cell() * vec2(towardsSpin.y, -towardsSpin.x) * spin * uStep;
 
-    vec2 q = uv / STIRRING_SIZE;
+    vec2 q = (pathFrame(uv) - vec2(CURRENT_SPEED * uTime, 0.0)) / STIRRING_SIZE;
     float t = uTime * STIRRING_CHANGE;
     vec2 push = vec2(valueNoise(q + vec2(0.9, 0.5) * t) + 0.6 * valueNoise(q * 1.9 - vec2(0.6, 0.8) * t + 5.1),
                      valueNoise(q + vec2(-0.5, 0.8) * t + 9.7) + 0.6 * valueNoise(q * 1.9 + vec2(0.6, -0.9) * t + 2.3));
-    float strength = (STIRRING + WAKE_STIRRING * wakeAt(uv)) * (uKick + uEnergy);
+    float strength = STIRRING * wakeAt(uv) * (uKick + uEnergy) * freeOfBall(uv);
     velocity += push * strength * uStep;
     outCell = vec4(velocity * exp(-DAMPING * uStep), 0.0, 1.0);
   }`,
@@ -115,12 +100,14 @@ const CURRENTS_PASSES = {
     outCell = vec4((around - texture(uDivergence, p).x * cell() * cell()) / 4.0, 0.0, 0.0, 1.0);
   }`,
 
-  // takes the pressure's push off the velocity, so the liquid only swirls
+  // takes the pressure's push off the velocity, so the liquid only swirls and flows round the
+  // ball rather than through it
   project: `void main() {
     vec2 p = here(), d = 1.0 / uGrid;
     vec2 slope = vec2(texture(uPressure, p + vec2(d.x, 0.0)).x - texture(uPressure, p - vec2(d.x, 0.0)).x,
                       texture(uPressure, p + vec2(0.0, d.y)).x - texture(uPressure, p - vec2(0.0, d.y)).x) / (2.0 * cell());
-    outCell = vec4(texture(uVelocity, p).xy - slope, 0.0, 1.0);
+    float outsideBall = smooth01((length(inBall(sceneAt(p))) - 1.0) / 0.15);
+    outCell = vec4((texture(uVelocity, p).xy - slope) * outsideBall, 0.0, 1.0);
   }`,
 
   // the liquid's motion carried along by the current and itself
@@ -130,19 +117,15 @@ const CURRENTS_PASSES = {
     outCell = vec4(texture(uVelocity, placeOf(from)).xy, 0.0, 1.0);
   }`,
 
-  // The pushes carried downstream by the current and the liquid's motion, plus the new push
-  // from the liquid's own motion across the resting stripes, settling back a little. In the
-  // ball they're cleared: liquid comes out behind it unpushed. (x: pushed, yz: carried)
-  movePushed: `void main() {
+  // How far the liquid has been carried, swept downstream by the current and its own motion,
+  // plus this step's motion, settling back a little. Liquid comes out of the ball at rest.
+  moveCarried: `void main() {
     vec2 p = here(), uv = sceneAt(p);
     vec2 motion = texture(uVelocity, p).xy;
     vec2 from = placeOf(uv - (current(uv) + motion) * uStep);
     bool onGrid = all(greaterThanEqual(from, vec2(0.0))) && all(lessThanEqual(from, vec2(1.0)));
-    vec3 before = onGrid ? texture(uPushed, from).xyz : vec3(0.0);
-    float pushed = before.x - dot(motion, texture(uRestSlope, p).xy) * uStep;
-    vec2 carried = before.yz + motion * uStep;
-    vec3 after = vec3(pushed, carried) * exp(-SETTLING * uStep);
-    outCell = vec4(length(inBall(uv)) < 1.0 ? vec3(0.0) : after, 1.0);
+    vec2 carried = (onGrid ? texture(uCarried, from).xy : vec2(0.0)) + motion * uStep;
+    outCell = vec4(length(inBall(uv)) < 1.0 ? vec2(0.0) : carried * exp(-SETTLING * uStep), 0.0, 1.0);
   }`,
 };
 
@@ -177,29 +160,19 @@ function createCurrents(area, time) {
   return {
     area, width, height, time,
     velocity: createSwappingField(width, height, gl.RG16F),
-    pushed: createSwappingField(width, height, gl.RGBA16F),
+    carried: createSwappingField(width, height, gl.RG16F),
     pressure: createSwappingField(width, height, gl.R16F),
     divergence: createField(width, height, gl.R16F),
     curl: createField(width, height, gl.R16F),
-    restSlope: createField(width, height, gl.RG16F),
   };
-}
-
-// area: the part of the scene the grid covers, as [left, top, right, bottom] in squares
-function startCurrentsAt(area, time) {
-  const currents = createCurrents(area, time);
-  runCurrentsPass(currents, "restSlope", currents.restSlope, {}, { kick: 1, energy: 0 }, 0);
-  return currents;
 }
 
 // a second run of the currents, starting from exactly where this one is now
 function copyCurrents(currents) {
   const copy = createCurrents(currents.area, currents.time);
-  for (const name of ["velocity", "pushed", "pressure", "restSlope"]) {
-    const from = currents[name].read || currents[name];
-    const to = copy[name].read || copy[name];
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.framebuffer);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.framebuffer);
+  for (const name of ["velocity", "carried", "pressure"]) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, currents[name].read.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy[name].read.framebuffer);
     gl.blitFramebuffer(0, 0, currents.width, currents.height, 0, 0, copy.width, copy.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   }
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
@@ -213,7 +186,6 @@ function runCurrentsPass(currents, name, target, inputs, music, step) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
   gl.viewport(0, 0, currents.width, currents.height);
   Object.entries(inputs).forEach(([uniform, field], i) => bindTexture(4 + i, field.texture, uniforms[uniform]));
-  bindTexture(7, currents.restSlope.texture, uniforms.uRestSlope);
   bindTexture(2, steady, uniforms.uTracedSteady);
   bindTexture(3, ripples, uniforms.uTracedRipples);
   gl.uniform4fv(uniforms.uArea, currents.area);
@@ -226,7 +198,7 @@ function runCurrentsPass(currents, name, target, inputs, music, step) {
 }
 
 function stepCurrentsOnce(currents, step, music) {
-  const { velocity, pushed, pressure } = currents;
+  const { velocity, carried, pressure } = currents;
   runCurrentsPass(currents, "curl", currents.curl, { uVelocity: velocity.read }, music, step);
   runCurrentsPass(currents, "stir", velocity.write, { uVelocity: velocity.read, uCurl: currents.curl }, music, step);
   swap(velocity);
@@ -237,8 +209,8 @@ function stepCurrentsOnce(currents, step, music) {
   }
   runCurrentsPass(currents, "project", velocity.write, { uVelocity: velocity.read, uPressure: pressure.read }, music, step);
   swap(velocity);
-  runCurrentsPass(currents, "movePushed", pushed.write, { uVelocity: velocity.read, uPushed: pushed.read }, music, step);
-  swap(pushed);
+  runCurrentsPass(currents, "moveCarried", carried.write, { uVelocity: velocity.read, uCarried: carried.read }, music, step);
+  swap(carried);
   runCurrentsPass(currents, "moveVelocity", velocity.write, { uVelocity: velocity.read }, music, step);
   swap(velocity);
   currents.time += step;
