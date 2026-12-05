@@ -6,8 +6,8 @@ const ART_CENTRE_X = 540;
 // Each character covers 2x4 dots. Sized from the reference video, where the ball is
 // about 15 rows tall; each line is a bundle of 3-4 thin strokes (one per dot column)
 // with a dark gap of about 2 strokes before the next.
-const DOT_W_ART = 2.3;
-const DOT_H_ART = 3.0;
+const DOT_W_ART = 3.1;
+const DOT_H_ART = 4.0;
 const BLOOM = 0.3;
 const BLOOM_PUMP = 1.2;
 // The reference video's characters: line strokes for the field, a brightness ramp for the ball.
@@ -222,6 +222,8 @@ function drawCells() {
   gl.uniform1f(uniforms.uDotGlyph, GLYPHS.indexOf("."));
   gl.uniform1f(uniforms.uDashGlyph, GLYPHS.indexOf("-"));
   gl.uniform1f(uniforms.uHatchGlyph, HATCH_GLYPH);
+  gl.uniform1f(uniforms.uBackGlyph, GLYPHS.indexOf("\\"));
+  gl.uniform1f(uniforms.uForwardGlyph, GLYPHS.indexOf("/"));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 

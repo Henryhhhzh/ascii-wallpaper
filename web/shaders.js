@@ -102,6 +102,10 @@ vec3 ballColour(vec2 b) {
   return vec3(0.26) * (0.3 + 0.7 * diffuse) + chrome * 0.6 + vec3(0.9) * (keyLight + rimLight);
 }
 
+// Like the album cover, the ball is sunk into the surface: below this curve (low in the middle,
+// rising at the sides) the surface's lines wrap over the front of it.
+float waterline(float x) { return 0.55 - 0.45 * x * x; }
+
 // Shockwaves: on each audio hit a ring leaves the ball and travels out across the field,
 // shoving the lines aside and lighting them up as it passes.
 float shockwave(float dist) {
@@ -164,13 +168,33 @@ void main() {
   col *= 0.95 + 0.65 * uEnergy;
   col += vec3(1.0, 0.7, 0.95) * min(wave, 1.2) * line * dome * 0.9;
 
-  float gap = smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0);
+  // the dark gap where lines part around the ball, only above the surface: below it the
+  // surface meets the ball, which is what makes it look sunk in
+  vec2 rel = (vec2(X, Y) - BALL) / R;
+  float submerged = smooth01((rel.y - waterline(clamp(rel.x, -1.0, 1.0))) / 0.15);
+  float gap = max(smooth01((length(vec2(X, Y) - BALL) - R - 4.0) / 10.0), submerged);
   line *= gap;
   col *= gap;
 
   vec2 b = (vec2(X, Y) - BALL) / R;
+  float pump = 0.95 + 0.5 * uEnergy;
+  if (dot(b, b) < 1.0 && b.y > waterline(b.x)) {
+    // the lines wrapping over the front of the ball: arcs that follow the waterline,
+    // drawn as '-' in the middle and '\\' '/' where they curl up at the sides
+    float depth = b.y + 0.45 * b.x * b.x;
+    float wrap = fract(depth * 4.5 - 0.25 * uTime);
+    float arc = smooth01((0.30 - abs(wrap - 0.5)) / 0.07);
+    float shade = 0.55 + 0.45 * smooth01((depth - 0.55) / 0.35);
+    vec3 arcCol = mix(PURPLE, LILAC, 0.55) * shade * pump;
+    float run = -1.0 / (0.9 * b.x + 1e-4);
+    float kind = abs(run) > 1.2 ? 0.80 : run > 0.0 ? 0.83 : 0.86;
+    outDot = arc > 0.45 ? vec4(clamp(arcCol, 0.0, 1.0), kind) : vec4(0.0);
+    return;
+  }
   if (dot(b, b) < 1.0) {
-    outDot = vec4(clamp(ballColour(b) * (0.95 + 0.5 * uEnergy), 0.0, 1.0), 0.5);
+    // a dark contact shadow on the ball just above where the surface meets it
+    float contact = 0.25 + 0.75 * smooth01((waterline(b.x) - b.y) / 0.18);
+    outDot = vec4(clamp(ballColour(b) * contact * pump, 0.0, 1.0), 0.5);
     return;
   }
 
@@ -193,6 +217,8 @@ uniform float uRampLength;
 uniform float uDotGlyph;
 uniform float uDashGlyph;
 uniform float uHatchGlyph;
+uniform float uBackGlyph;
+uniform float uForwardGlyph;
 
 out vec4 outCell;
 
@@ -205,6 +231,7 @@ void main() {
   float ballCount = 0.0;
   vec3 rippleSum = vec3(0.0);
   float rippleCount = 0.0;
+  float rippleKind = 0.0;
 
   for (int row = 0; row < 4; row++) {
     for (int col = 0; col < 2; col++) {
@@ -215,6 +242,7 @@ void main() {
       } else if (dotValue.a > 0.75 && dotValue.a < 0.875) {
         rippleSum += dotValue.rgb;
         rippleCount += 1.0;
+        rippleKind += dotValue.a;
       } else if (dotValue.a >= 0.875) {
         sum += dotValue.rgb;
         count += 1.0;
@@ -228,8 +256,10 @@ void main() {
     outCell = vec4(colour, (uRampStart + step) / 255.0);
     return;
   }
-  if (rippleCount > 0.0) {
-    outCell = vec4(rippleSum / rippleCount, uDashGlyph / 255.0);
+  if (rippleCount >= 2.0) {
+    float kind = rippleKind / rippleCount;
+    float glyph = kind < 0.815 ? uDashGlyph : kind < 0.845 ? uBackGlyph : uForwardGlyph;
+    outCell = vec4(rippleSum / rippleCount, glyph / 255.0);
     return;
   }
   if (count == 0.0) {
