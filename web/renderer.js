@@ -1,18 +1,9 @@
-// The reference frame is 1080 art-pixels tall, showing rows 120..1200, centred on X = 540.
-// To fill a wide screen we keep that vertical framing and just let the field extend sideways.
-const ART_VIEW_TOP = 120;
-const ART_VIEW_HEIGHT = 1080;
-const ART_CENTRE_X = 540;
-// Each character covers 2x4 dots. Sized like an image-to-ASCII conversion of the cover,
-// where the ball is about 21 characters wide and characters are about twice as tall as wide.
-const DOT_W_ART = 4.2;
-const DOT_H_ART = 3.8;
-const BLOOM = 0.3;
-const BLOOM_PUMP = 1.2;
+// The cover fills the screen's height, centred. Like the reference conversion, it's about
+// 250 characters across, with characters roughly twice as tall as they are wide.
+const COLUMNS_ACROSS_COVER = 250;
+const CHAR_ASPECT = 1.85;
 // Characters from darkest (sparse) to brightest (dense), as image-to-ASCII converters use.
 const GLYPHS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
-const DOTS_X = 2;
-const DOTS_Y = 4;
 
 const canvas = document.getElementById("screen");
 const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
@@ -51,23 +42,13 @@ function createTexture(minFilter, magFilter) {
   return texture;
 }
 
-function createTarget(texture) {
-  const framebuffer = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return framebuffer;
-}
-
-// Draws every glyph once into a strip, one cell each.
+// Draws every glyph once into a strip, one cell each, in a normal monospace font.
 function buildAtlas(cellW, cellH) {
   const atlas = document.createElement("canvas");
   atlas.width = cellW * GLYPHS.length;
   atlas.height = cellH;
   const ctx = atlas.getContext("2d");
-  // Normal monospace characters, squeezed or stretched sideways just enough to fill the cell width.
-  const size = cellH * 0.85;
-  ctx.font = `${size}px Menlo, monospace`;
+  ctx.font = `bold ${cellH * 0.85}px Menlo, monospace`;
   const scaleX = cellW / ctx.measureText("M").width;
   ctx.fillStyle = "#fff";
   [...GLYPHS].forEach((ch, i) => {
@@ -77,7 +58,6 @@ function buildAtlas(cellW, cellH) {
     ctx.fillText(ch, 0, 0);
     ctx.restore();
   });
-
   const texture = createTexture(gl.NEAREST, gl.NEAREST);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
@@ -92,33 +72,38 @@ function buildSurface() {
   canvas.width = width;
   canvas.height = height;
 
-  const artPerPixel = ART_VIEW_HEIGHT / height;
-  const pitchX = Math.max(Math.round(DOT_W_ART / artPerPixel), 2);
-  const pitchY = Math.max(Math.round(DOT_H_ART / artPerPixel), 2);
-  const artPerDot = [pitchX * artPerPixel, pitchY * artPerPixel];
-  const cellW = pitchX * DOTS_X;
-  const cellH = pitchY * DOTS_Y;
+  const coverSize = height;
+  const cellW = Math.max(Math.round(coverSize / COLUMNS_ACROSS_COVER), 4);
+  const cellH = Math.round(cellW * CHAR_ASPECT);
   const cols = Math.ceil(width / cellW);
   const rows = Math.ceil(height / cellH);
-  const dotCols = cols * DOTS_X;
-  const dotRows = rows * DOTS_Y;
-  const origin = [ART_CENTRE_X - (dotCols * artPerDot[0]) / 2, ART_VIEW_TOP];
 
-  const dotTexture = createTexture(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
-  gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGBA8, dotCols, dotRows);
   const cellTexture = createTexture(gl.NEAREST, gl.NEAREST);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, cols, rows);
+  const cellTarget = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, cellTarget);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cellTexture, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-  const atlas = buildAtlas(cellW, cellH);
   return {
-    width, height, pitchX, pitchY, artPerDot, cellW, cellH, cols, rows, dotCols, dotRows, origin,
-    dotTexture, dotTarget: createTarget(dotTexture),
-    cellTexture, cellTarget: createTarget(cellTexture),
-    atlas,
+    width, height, cellW, cellH, cols, rows, cellTexture, cellTarget,
+    coverSize, coverOrigin: [(width - coverSize) / 2, 0],
+    atlas: buildAtlas(cellW, cellH),
   };
 }
 
-const dotPass = createProgram(DOT_SHADER);
+function loadCover() {
+  const texture = createTexture(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+  const image = new Image();
+  image.onload = () => {
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  };
+  image.src = COVER_IMAGE;
+  return texture;
+}
+
 const cellPass = createProgram(CELL_SHADER);
 const drawPass = createProgram(DRAW_SHADER);
 
@@ -127,6 +112,7 @@ gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STAT
 gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
+const cover = loadCover();
 let surface = buildSurface();
 window.addEventListener("resize", () => { surface = buildSurface(); });
 
@@ -148,31 +134,21 @@ function bindTexture(unit, texture, location) {
   gl.uniform1i(location, unit);
 }
 
-function drawDots(time, now) {
-  const { program, uniforms } = dotPass;
-  gl.useProgram(program);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, surface.dotTarget);
-  gl.viewport(0, 0, surface.dotCols, surface.dotRows);
-  gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
-  gl.uniform2f(uniforms.uOrigin, surface.origin[0], surface.origin[1]);
-  gl.uniform2f(uniforms.uArtPerDot, surface.artPerDot[0], surface.artPerDot[1]);
-  gl.uniform1f(uniforms.uTime, time);
-  gl.uniform1f(uniforms.uKick, kickFrom(audio));
-  gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
-  gl.uniform1f(uniforms.uEnergy, audio.energy);
-  gl.uniform2fv(uniforms["uRipples[0]"], rippleUniform(audio.ripples, now));
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-  gl.bindTexture(gl.TEXTURE_2D, surface.dotTexture);
-  gl.generateMipmap(gl.TEXTURE_2D);
-}
-
-function drawCells() {
+function drawCells(now) {
   const { program, uniforms } = cellPass;
   gl.useProgram(program);
   gl.bindFramebuffer(gl.FRAMEBUFFER, surface.cellTarget);
   gl.viewport(0, 0, surface.cols, surface.rows);
-  bindTexture(0, surface.dotTexture, uniforms.uDotTex);
-  gl.uniform1f(uniforms.uRampStart, 0);
+  bindTexture(0, cover, uniforms.uCover);
+  gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
+  gl.uniform2f(uniforms.uScreen, surface.width, surface.height);
+  gl.uniform2f(uniforms.uCoverOrigin, surface.coverOrigin[0], surface.coverOrigin[1]);
+  gl.uniform1f(uniforms.uCoverSize, surface.coverSize);
+  gl.uniform1f(uniforms.uTime, now);
+  gl.uniform1f(uniforms.uKick, kickFrom(audio));
+  gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
+  gl.uniform1f(uniforms.uEnergy, audio.energy);
+  gl.uniform2fv(uniforms["uRipples[0]"], rippleUniform(audio.ripples, now));
   gl.uniform1f(uniforms.uRampLength, GLYPHS.length);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
@@ -184,12 +160,8 @@ function drawScreen() {
   gl.viewport(0, 0, surface.width, surface.height);
   bindTexture(0, surface.cellTexture, uniforms.uCells);
   bindTexture(1, surface.atlas, uniforms.uAtlas);
-  bindTexture(2, surface.dotTexture, uniforms.uDotTex);
   gl.uniform2f(uniforms.uCellSize, surface.cellW, surface.cellH);
-  gl.uniform2f(uniforms.uDots, surface.dotCols, surface.dotRows);
-  gl.uniform2f(uniforms.uDotPitch, surface.pitchX, surface.pitchY);
   gl.uniform1f(uniforms.uGlyphCount, GLYPHS.length);
-  gl.uniform1f(uniforms.uBloom, BLOOM * (1 + BLOOM_PUMP * audio.energy));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -199,8 +171,7 @@ function frame() {
   lastTime = now;
 
   audio = updateAudio(audio, now, dt);
-  drawDots(now % (32 * BEAT_SECONDS), now);
-  drawCells();
+  drawCells(now);
   drawScreen();
   requestAnimationFrame(frame);
 }
