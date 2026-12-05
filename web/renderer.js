@@ -163,9 +163,6 @@ window.addEventListener("resize", () => {
 
 let audio = createAudioState();
 let lastTime = performance.now() / 1000;
-// how far the shimmer has flowed: it runs up to twice as fast while the music is loud
-const FLOW_BOOST = 1.0;
-let flowTime = 0;
 
 function rippleUniform(ripples, now) {
   const data = new Float32Array(8);
@@ -193,7 +190,6 @@ function drawCells(now) {
   gl.uniform2f(uniforms.uCoverOrigin, surface.coverOrigin[0], surface.coverOrigin[1]);
   gl.uniform1f(uniforms.uCoverSize, surface.coverSize);
   gl.uniform1f(uniforms.uTime, now);
-  gl.uniform1f(uniforms.uFlowTime, flowTime);
   gl.uniform1f(uniforms.uKick, kickFrom(audio));
   gl.uniform1f(uniforms.uPulse, pulseFrom(audio));
   gl.uniform1f(uniforms.uEnergy, audio.energy);
@@ -228,7 +224,6 @@ function frame() {
   lastTime = now;
 
   audio = updateAudio(audio, now, dt);
-  flowTime += dt * (1 + FLOW_BOOST * audio.energy);
   drawCells(now);
   drawScreen();
   requestAnimationFrame(frame);

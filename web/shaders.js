@@ -17,7 +17,6 @@ uniform vec2 uScreen;
 uniform vec2 uCoverOrigin;
 uniform float uCoverSize;
 uniform float uTime;
-uniform float uFlowTime;
 uniform float uKick;
 uniform float uPulse;
 uniform float uEnergy;
@@ -354,10 +353,9 @@ bool isLiquid(vec3 colour) {
 
 // Shimmer: bands of light flowing along every line of the liquid, away from the ball (the way
 // the current runs). Each line gets its own timing so the bands don't move in lockstep;
-// they're stronger in the wake behind the ball and gentler in the calm liquid. uFlowTime runs
-// faster when the music is loud, so the bands speed up with it.
+// they're stronger in the wake behind the ball and gentler in the calm liquid, and brighter
+// with the music. They flow at the same speed as the pulses down the coloured tail.
 const float SHIMMER_WAVELENGTH = 160.0;
-const float SHIMMER_SPEED = 120.0;
 const float SHIMMER_LINE_SPACING = 9.5;
 
 float shimmer(vec2 uv) {
@@ -366,7 +364,7 @@ float shimmer(vec2 uv) {
   float timing = fract(sin(line * 45.164) * 24634.6345);
   float wake = smooth01((frame.x + 30.0) / 160.0) * smooth01((frame.x * 0.45 + R * 0.7 - abs(frame.y) + 120.0) / 320.0);
   float strength = (0.22 + 0.25 * wake) * (1.0 + 0.6 * uEnergy);
-  return 1.0 + strength * sin(TAU * ((frame.x - SHIMMER_SPEED * uFlowTime) / SHIMMER_WAVELENGTH + timing));
+  return 1.0 + strength * sin(TAU * ((frame.x - SPEED * uTime) / SHIMMER_WAVELENGTH + timing));
 }
 
 void main() {
