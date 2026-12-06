@@ -67,6 +67,20 @@ float cell() { return (uArea.z - uArea.x) / uGrid.x; }
 // the steady current, away from the vanishing point
 vec2 current(vec2 uv) { return CURRENT_SPEED * normalize(uv - VANISHING_POINT); }
 
+// With straight stripes the ball is solid: the current has to go round it, which bends the
+// stripes, and peels off behind it into eddies. Inside it the liquid's own motion cancels the
+// current.
+bool solid(vec2 uv) { return STRAIGHT && length(inBall(uv)) < 1.0; }
+
+vec2 velocityAt(vec2 place) {
+  vec2 uv = sceneAt(place);
+  return solid(uv) ? -current(uv) : texture(uVelocity, place).xy;
+}
+
+float pressureAt(vec2 place, float here) {
+  return solid(sceneAt(place)) ? here : texture(uPressure, place).x;
+}
+
 ${main}
 `;
 
@@ -95,34 +109,37 @@ const CURRENTS_PASSES = {
     float t = uTime * STIRRING_CHANGE;
     vec2 push = vec2(valueNoise(q + vec2(0.9, 0.5) * t) + 0.6 * valueNoise(q * 1.9 - vec2(0.6, 0.8) * t + 5.1),
                      valueNoise(q + vec2(-0.5, 0.8) * t + 9.7) + 0.6 * valueNoise(q * 1.9 + vec2(0.6, -0.9) * t + 2.3));
-    float strength = STIRRING * stirredAt(uv) * (uKick + uEnergy) * freeOfBall(uv);
+    // eased in over two ball radii, so right by the ball the flow round it shapes the stripes
+    float strength = STIRRING * stirredAt(uv) * (uKick + uEnergy) * smooth01((length(inBall(uv)) - 1.0) / 2.0);
     velocity += push * strength * uStep;
     outCell = vec4(velocity * exp(-DAMPING * uStep), 0.0, 1.0);
   }`,
 
   divergence: `void main() {
     vec2 p = here(), d = 1.0 / uGrid;
-    float right = texture(uVelocity, p + vec2(d.x, 0.0)).x, left = texture(uVelocity, p - vec2(d.x, 0.0)).x;
-    float below = texture(uVelocity, p + vec2(0.0, d.y)).y, above = texture(uVelocity, p - vec2(0.0, d.y)).y;
+    float right = velocityAt(p + vec2(d.x, 0.0)).x, left = velocityAt(p - vec2(d.x, 0.0)).x;
+    float below = velocityAt(p + vec2(0.0, d.y)).y, above = velocityAt(p - vec2(0.0, d.y)).y;
     outCell = vec4((right - left + below - above) / (2.0 * cell()), 0.0, 0.0, 1.0);
   }`,
 
   // one round of solving for the pressure that keeps the liquid from bunching up or thinning
   pressure: `void main() {
     vec2 p = here(), d = 1.0 / uGrid;
-    float around = texture(uPressure, p + vec2(d.x, 0.0)).x + texture(uPressure, p - vec2(d.x, 0.0)).x
-                 + texture(uPressure, p + vec2(0.0, d.y)).x + texture(uPressure, p - vec2(0.0, d.y)).x;
+    float centre = texture(uPressure, p).x;
+    float around = pressureAt(p + vec2(d.x, 0.0), centre) + pressureAt(p - vec2(d.x, 0.0), centre)
+                 + pressureAt(p + vec2(0.0, d.y), centre) + pressureAt(p - vec2(0.0, d.y), centre);
     outCell = vec4((around - texture(uDivergence, p).x * cell() * cell()) / 4.0, 0.0, 0.0, 1.0);
   }`,
 
   // takes the pressure's push off the velocity, so the liquid only swirls and flows round the
   // ball rather than through it
   project: `void main() {
-    vec2 p = here(), d = 1.0 / uGrid;
-    vec2 slope = vec2(texture(uPressure, p + vec2(d.x, 0.0)).x - texture(uPressure, p - vec2(d.x, 0.0)).x,
-                      texture(uPressure, p + vec2(0.0, d.y)).x - texture(uPressure, p - vec2(0.0, d.y)).x) / (2.0 * cell());
-    float outsideBall = smooth01((length(inBall(sceneAt(p))) - 1.0) / 0.15);
-    outCell = vec4((texture(uVelocity, p).xy - slope) * outsideBall, 0.0, 1.0);
+    vec2 p = here(), d = 1.0 / uGrid, uv = sceneAt(p);
+    float centre = texture(uPressure, p).x;
+    vec2 slope = vec2(pressureAt(p + vec2(d.x, 0.0), centre) - pressureAt(p - vec2(d.x, 0.0), centre),
+                      pressureAt(p + vec2(0.0, d.y), centre) - pressureAt(p - vec2(0.0, d.y), centre)) / (2.0 * cell());
+    float outsideBall = STRAIGHT ? 1.0 : smooth01((length(inBall(uv)) - 1.0) / 0.15);
+    outCell = vec4(solid(uv) ? -current(uv) : (texture(uVelocity, p).xy - slope) * outsideBall, 0.0, 1.0);
   }`,
 
   // the liquid's motion carried along by the current and itself
@@ -134,13 +151,26 @@ const CURRENTS_PASSES = {
 
   // How far the liquid has been carried, swept downstream by the current and its own motion,
   // plus this step's motion, settling back a little. Liquid comes out of the ball at rest.
+  // Straight stripes look the same slid along themselves, so then only motion across them
+  // counts (liquid held up behind the ball would otherwise pile up a lag that shows as smears).
   moveCarried: `void main() {
     vec2 p = here(), uv = sceneAt(p);
     vec2 motion = texture(uVelocity, p).xy;
     vec2 from = placeOf(uv - (current(uv) + motion) * uStep);
     bool onGrid = all(greaterThanEqual(from, vec2(0.0))) && all(lessThanEqual(from, vec2(1.0)));
-    vec2 carried = (onGrid ? texture(uCarried, from).xy : vec2(0.0)) + motion * uStep;
-    outCell = vec4(length(inBall(uv)) < 1.0 ? vec2(0.0) : carried * exp(-SETTLING * uStep), 0.0, 1.0);
+    vec2 along = normalize(uv - VANISHING_POINT);
+    vec2 moved = STRAIGHT ? motion - dot(motion, along) * along : motion;
+    vec2 carried = (onGrid ? texture(uCarried, from).xy : vec2(0.0)) + moved * uStep;
+    if (solid(uv)) {
+      // the solid ball has no liquid of its own, so it takes on that round it (rather than
+      // feeding still liquid into its wake)
+      vec2 d = 1.0 / uGrid;
+      carried = 0.25 * (texture(uCarried, p + vec2(d.x, 0.0)).xy + texture(uCarried, p - vec2(d.x, 0.0)).xy
+                      + texture(uCarried, p + vec2(0.0, d.y)).xy + texture(uCarried, p - vec2(0.0, d.y)).xy);
+    } else if (length(inBall(uv)) < 1.0) {
+      carried = vec2(0.0);
+    }
+    outCell = vec4(carried * exp(-SETTLING * uStep), 0.0, 1.0);
   }`,
 };
 

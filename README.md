@@ -26,7 +26,7 @@ The app is two halves:
    - **Cell pass:** one pixel per character cell. For each cell it works out what colour the scene is there, from the animated cover and the procedural liquid around it. It then picks a character from a ramp of 70, sorted from sparse to dense (`" .'^",:;Il!i><~+_-?…#MW&8%B@$"`), based on how bright that spot is.
    - **Draw pass:** one pixel per screen pixel. It stamps the chosen character from a pre-drawn font atlas, in the cell's colour, and adds a soft glow (bloom) from blurred copies of the cell pass.
 
-The liquid is a set of curved lines converging on a vanishing point, and its motion is a real fluid simulation run on the GPU (`web/currents.js`, the "stable fluids" method games use for smoke and water). A current streams along the lines past the ball, as if the ball were rolling up them. In front of the ball the liquid is undisturbed and the lines run straight. Behind it the ball stirs the liquid up (harder on each beat) into eddies that carry it about, sweeping and folding the lines and the molten tail. The current sweeps those swirls off downstream while the liquid slowly drifts back, so the picture keeps returning to its resting shape. The liquid right at the ball clings to it, so the tail stays attached. On each beat the ball also shoves the lines aside and a shockwave runs out from it; the liquid laps round the ball, and shimmer flows along the lines. (The photo version is bent about instead: its lines wiggle in the ball's wake and a slow swell runs across everything.)
+The liquid's motion is a real fluid simulation run on the GPU (`web/currents.js`, the "stable fluids" method games use for smoke and water). At rest the liquid is straight lines converging on a vanishing point, and a current streams along them past the ball, as if the ball were rolling up them. The ball is solid, so the current has to flow round it: that bends the lines round the ball, and behind it the flow peels off into eddies, stirred up harder on each beat, which sweep and fold the lines and the molten tail. The current carries those swirls off downstream while the liquid slowly drifts back, so away from the ball the lines straighten out again. In front of the ball nothing stirs the liquid, so the lines there run straight. (With `stripes.straight: false` the liquid instead rests already bent and swirled like the cover, and the currents only stir it.) On each beat the ball also shoves the lines aside and a shockwave runs out from it; the liquid laps round the ball, and shimmer flows along the lines. (The photo version is bent about instead: its lines wiggle in the ball's wake and a slow swell runs across everything.)
 
 The liquid never repeats, so the lock-screen video can't simply loop. Over its last 3 seconds it fades into a second run of the simulation, which started 3 seconds before the video does from the same state, so the end lands exactly on the start. Computers whose graphics can't run the simulation show the liquid at rest.
 
@@ -50,7 +50,7 @@ Everything about the coded cover is in `web/config.js`. That covers:
 - the stripes' angle, density, colours and shine. The cover has 98.4 stripes; the default 65.6 draws fewer, wider ones, which read more clearly in characters;
 - the ball's size, position and shine;
 - the red line, the pink pool's outline, and the tail's path, widths and colours;
-- the marbling, and the currents: how fast the liquid streams, how hard it's stirred, and how quickly it settles back;
+- whether the liquid rests as straight lines or as the cover's swirls, the marbling, and the currents: how fast the liquid streams, how hard it's stirred, and how quickly it settles back;
 - how much the scene dims away from the square.
 
 Save the file and the wallpaper reloads within a second. The shapes, lighting and the ball's shading were measured from the cover, so the defaults recreate it.
@@ -63,7 +63,7 @@ The marbled swirls behind the ball are a painting, so a formula can only imitate
 tools/trace-cover.sh path/to/cover.jpg
 ```
 
-This numbers the cover's stripes (which stripe every point is on) and writes `web/traced-swirls.js`, which git ignores. The first run installs numpy and Pillow into `tools/.venv`. The stripes still take their colours, thickness and shine from `config.js`. Because they're numbered, any `density` keeps the swirls' shape: half the cover's draws every second stripe, twice as wide. Without the file, or with `marbling.traced: false`, the swirls are made up from the `marbling` settings instead.
+This numbers the cover's stripes (which stripe every point is on) and writes `web/traced-swirls.js`, which git ignores. The first run installs numpy and Pillow into `tools/.venv`. The stripes still take their colours, thickness and shine from `config.js`. Because they're numbered, any `density` keeps the swirls' shape: half the cover's draws every second stripe, twice as wide. Without the file, or with `marbling.traced: false`, the swirls are made up from the `marbling` settings instead. These swirls are only used with `stripes.straight: false`.
 
 ## Using the real cover instead
 

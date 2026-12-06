@@ -22,6 +22,10 @@ const SCENE = {
   outsideBrightness: 0.55,
 
   stripes: {
+    // true: the liquid rests as straight stripes running to the vanishing point, and every bend
+    // and swirl comes from the currents flowing round the ball. false: it rests already bent
+    // and swirled like the cover (see "marbling" below), and the currents only stir it
+    straight: true,
     // the point far up and to the left that all the stripes run towards
     vanishingPoint: [-0.752, -0.904],
     // how many stripes there are (more = finer). The cover has 98.4; fewer, wider stripes show
@@ -135,12 +139,12 @@ const SCENE = {
     speed: 0.06,
     // how hard the ball stirs up the liquid behind it (0 = still); in front of the ball it's
     // undisturbed. Each beat stirs it harder
-    stirring: 0.1,
+    stirring: 0.08,
     // how quickly the liquid drifts back to where it rests (per second)
     settling: 0.25,
   },
 
-  // the stirred-up liquid behind the ball
+  // the stirred-up liquid behind the ball, when stripes.straight is false
   marbling: {
     // use the swirls traced from your copy of the cover (tools/trace-cover.sh), so they match
     // it exactly. Without that file, or set to false, the swirls below are made up instead

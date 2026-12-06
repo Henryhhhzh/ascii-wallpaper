@@ -50,6 +50,7 @@ const float STRIPE_WAVER = ${glslFloat(stripes.waver)};
 const float STRIPE_VARIETY = ${glslFloat(stripes.variety)};
 const float STRIPE_SHADING = ${glslFloat(stripes.shading)};
 const float STRIPE_GLOSS = ${glslFloat(stripes.gloss)};
+const bool STRAIGHT = ${SCENE.stripes.straight};
 const bool TRACED = ${HAS_TRACED_SWIRLS};
 const vec2 TRACED_VANISHING_POINT = ${HAS_TRACED_SWIRLS ? glslVec2(TRACED_SWIRLS.vanishingPoint) : "vec2(0.0)"};
 const float TRACED_DENSITY = ${HAS_TRACED_SWIRLS ? glslFloat(TRACED_SWIRLS.density) : "1.0"};
@@ -179,7 +180,12 @@ const float RIPPLE_FADE = 0.15;
 // stripes are there. Traced from the cover if you have, and drawn at the density set in
 // config.js: at half the cover's, every second stripe number is a stripe, so the swirls keep
 // their shape with stripes twice as wide. Otherwise from the formula, each wavering a little.
+// Or, with stripes.straight, just straight stripes running to the vanishing point.
 vec2 restStripes(vec2 uv) {
+  if (STRAIGHT) {
+    float w = (uv.x - VANISHING_POINT.x) / (uv.y - VANISHING_POINT.y);
+    return vec2(w * STRIPE_DENSITY + STRIPE_OFFSET, 0.0);
+  }
   if (TRACED) {
     vec2 cover = texture(uTracedRipples, uv).rg;
     float beyond = smooth01(length(uv - clamp(uv, 0.0, 1.0)) / RIPPLE_FADE);
@@ -207,9 +213,25 @@ vec2 inBall(vec2 uv) { return (uv - BALL_UV) / BALL_SIZE; }
 // 0 at the ball, where the liquid clings to it, rising to 1 a ball's radius away
 float freeOfBall(vec2 uv) { return smooth01(length(inBall(uv)) - 1.0); }
 
-vec2 carriedAt(vec2 uv) {
+// With straight stripes the currents make the bend round the ball, so it's kept right up to
+// the ball. The liquid draped over the ball carries on the bend of the liquid just round it,
+// easing off over its outer edge (from BALL_RIM to FILM_STILL ball radii) to lie still across
+// the ball. Otherwise the resting picture already bends round the ball, and the currents are
+// eased off towards it.
+const float BALL_RIM = 1.1;
+const float FILM_STILL = 0.8;
+
+vec2 currentsAt(vec2 uv) {
   vec2 at = (uv - uCurrentsArea.xy) / (uCurrentsArea.zw - uCurrentsArea.xy);
-  return freeOfBall(uv) * mix(texture(uCurrents, at).xy, texture(uCurrentsNext, at).xy, uCurrentsFade);
+  return mix(texture(uCurrents, at).xy, texture(uCurrentsNext, at).xy, uCurrentsFade);
+}
+
+vec2 carriedAt(vec2 uv) {
+  if (!STRAIGHT) return freeOfBall(uv) * currentsAt(uv);
+  vec2 p = inBall(uv);
+  float r = length(p);
+  if (r >= BALL_RIM) return currentsAt(uv);
+  return smooth01((r - FILM_STILL) / (BALL_RIM - FILM_STILL)) * currentsAt(BALL_UV + BALL_SIZE * BALL_RIM * p / max(r, 1e-3));
 }
 
 // which stripe the liquid here is on now, and how fine the cover's stripes are there
@@ -428,8 +450,9 @@ vec4 tailAt(vec2 uv, out float rim) {
 vec3 codedCoverAt(vec2 uv, vec2 rest) {
   vec3 colour = liquidAt(rest - filmFlowAt(rest));
   float rim;
-  // the tail floats in the liquid, so the currents carry it about too
-  vec4 hot = tailAt(rest - carriedAt(rest), rim);
+  // the tail floats in the liquid, so the currents carry it about too, but it stays attached
+  // to the ball
+  vec4 hot = tailAt(rest - freeOfBall(rest) * carriedAt(rest), rim);
   colour *= 1.0 - 0.85 * rim;
   colour = mix(colour, hot.rgb, hot.a);
   vec4 red = redLineAt(uv);
